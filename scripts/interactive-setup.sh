@@ -388,6 +388,9 @@ draw_requirements() {
         draw_requirement_item "$item" optional
     done
     setup_panel_bottom
+    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
+        printf '\nS Windows Docker SSH (optional)\n'
+    fi
     [[ -z "$requirements_notice" ]] || printf '\n%b%s%b\n' "$YELLOW" "${requirements_notice:0:$setup_ui_width}" "$NC"
 }
 
@@ -1386,6 +1389,24 @@ handle_input() {
         esac
     else
         case "$key" in
+            s|S)
+                if [[ "$CURRENT_SECTION" == 3 && -n "${WSL_DISTRO_NAME:-}" ]]; then
+                    if ! setup_required_ready; then
+                        requirements_notice='Get native Docker and Tools ready before configuring Docker SSH.'
+                    else
+                        stop_status_loader
+                        printf '%b\033[%d;1H' "$SHOW_CURSOR" "$(( ${#setup_ui_previous_lines[@]} + 1 ))"
+                        setup_ui_painted=false
+                        if bash "$SCRIPT_DIR/setup-wsl-docker-ssh.sh"; then
+                            requirements_notice='Windows Docker SSH is ready.'
+                        else
+                            requirements_notice='Windows Docker SSH was not enabled. See the output above.'
+                        fi
+                        read -r -p 'Press Enter to return to setup: ' _ || :
+                    fi
+                    draw_ui
+                fi
+                ;;
             ' '|d|D) # Space toggles install/update; D toggles explicit removal.
                 if [[ "$CURRENT_SECTION" == 4 ]]; then
                     [[ "$key" != ' ' ]] || activate_profile || return "$?"

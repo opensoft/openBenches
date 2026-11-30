@@ -77,6 +77,27 @@ For Ubuntu WSL, **Configure** is shown instead of **Start** when Docker access
 or the selected context needs attention. A Windows Docker launcher alone
 does not count as a native engine.
 
+### Optional: Windows Docker SSH
+
+Local benches do not require an SSH server. After native Docker and Tools are
+ready, press **S** on Requirements, or run `./setup.sh --docker-ssh` from the
+Ubuntu WSL distro you want to use. Windows needs the OpenSSH and Docker
+clients, and the Ubuntu user must already have local Docker access.
+
+With approval, setup installs OpenSSH in the selected distro if needed, creates
+its own loopback-only SSH service, and adds a dedicated Windows key, pinned
+host key, SSH alias, and Docker context. The key can control Docker, which is
+privileged access within that distro; it cannot open an SSH shell or forward
+ports. Existing keys, listeners, and contexts are not replaced, and the
+Windows default Docker context remains unchanged.
+
+The default loopback port is `22461`. If it is in use, choose an unused port
+with `./setup.sh --docker-ssh PORT`; use that same port for
+`./setup.sh --docker-ssh --check PORT` on later checks. On Windows, verify with
+`docker --context wb-wsl-<lowercase-distro> version` or list containers with
+`docker --context wb-wsl-<lowercase-distro> ps`. A host-key mismatch is a
+stop condition, not a reason to remove the old pin.
+
 Focus a service and press Enter or Space to activate its button immediately.
 This does not apply queued bench/tool changes. Install/Start resolves required
 Docker/Tools dependencies before starting Vault. Selecting Docker Install or

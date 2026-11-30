@@ -10,6 +10,10 @@ if [[ "${1:-}" == --version ]]; then
     printf 'workBenches v%s\n' "$(workbenches_version)"
     exit 0
 fi
+if [[ "${1:-}" == --docker-ssh ]]; then
+    shift
+    exec bash "$SCRIPT_DIR/scripts/setup-wsl-docker-ssh.sh" "$@"
+fi
 source "$SCRIPT_DIR/scripts/lib/setup-prerequisites.sh"
 source "$SCRIPT_DIR/scripts/lib/setup-terminal.sh"
 

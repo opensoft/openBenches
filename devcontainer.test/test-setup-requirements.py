@@ -60,6 +60,34 @@ ensure_setup_platform
         self.assertIn('wsl --install -d Ubuntu', result.stdout)
         self.assertIn('run ./setup.sh there', result.stdout)
 
+    def test_ssh_setup_is_explicit_and_requires_native_tools_ready(self):
+        driver = f'''source "{ROOT}/scripts/interactive-setup.sh"
+init_components
+draw_ui() {{ :; }}
+stop_status_loader() {{ :; }}
+setup_required_ready() {{ [[ "$QA_READY" == 1 ]]; }}
+bash() {{ [[ "$1" == */setup-wsl-docker-ssh.sh ]] || return 99; echo ssh-opt-in; }}
+CURRENT_SECTION="$QA_SECTION"
+handle_input
+printf '%s\\n' "$requirements_notice"
+'''
+        for section, ready, expected_calls in ((0, 1, 0), (3, 0, 0), (3, 1, 1)):
+            with self.subTest(section=section, ready=ready), tempfile.TemporaryDirectory() as home:
+                result = subprocess.run(
+                    ['bash', '-c', driver], input='S\n', capture_output=True, text=True, timeout=10,
+                    env=dict(os.environ, HOME=home, WSL_DISTRO_NAME='qa', QA_READY=str(ready),
+                             QA_SECTION=str(section)))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.count('ssh-opt-in'), expected_calls)
+                if section == 3 and not ready:
+                    self.assertIn('Get native Docker and Tools ready', result.stdout)
+
+    def test_ssh_opt_in_refuses_a_system_port_before_touching_windows(self):
+        result = subprocess.run(['bash', str(ROOT / 'setup.sh'), '--docker-ssh', '22'],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('--docker-ssh [--check]', result.stderr)
+
     def test_missing_wsl_docker_offers_desktop_and_preserves_windows_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

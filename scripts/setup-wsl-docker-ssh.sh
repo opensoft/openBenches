@@ -51,12 +51,15 @@ verify_alias() {
     local settings entry
     settings="$(ssh_effective)" || fail 'Cannot resolve the Windows SSH alias.'
     for entry in 'hostname 127.0.0.1' "port $port" "user $login" "hostkeyalias $context" \
-        'identitiesonly yes' 'identityagent none' 'stricthostkeychecking true' \
+        'identitiesonly yes' 'identityagent none' 'stricthostkeychecking true' 'globalknownhostsfile none' \
         "userknownhostsfile $known_hosts_win" "identityfile $identity_win"; do
         grep -Fxq -- "$entry" <<< "$settings" || fail "Existing SSH settings conflict with $context ($entry)."
     done
     [[ "$(grep -c '^identityfile ' <<< "$settings")" == 1 ]] ||
         fail 'The SSH alias selects more than its dedicated identity.'
+    if grep -Ei '^(proxycommand|proxyjump) ' <<< "$settings" | grep -Eiv ' none$' >/dev/null; then
+        fail 'The SSH alias would use a proxy instead of a direct loopback connection.'
+    fi
 }
 
 if $check; then
@@ -67,6 +70,9 @@ else
         [[ -f "$known_hosts" ]] || fail 'The existing alias has lost its host-key pin. It was not re-trusted.'
     else
         old_settings="$(ssh_effective)" || fail 'Windows OpenSSH cannot parse its existing configuration.'
+        if grep -Ei '^(proxycommand|proxyjump) ' <<< "$old_settings" | grep -Eiv ' none$' >/dev/null; then
+            fail 'Windows SSH defaults select a proxy; the loopback transport was not configured.'
+        fi
         if ! grep -Fxq -- "hostname $context" <<< "$old_settings" ||
            { [[ -f "$config" ]] && awk -v name="$context" '
                tolower($1)=="host" { for(i=2; i<=NF; i++) if(tolower($i)==name) found=1 }
@@ -107,7 +113,7 @@ else
     fi
     if ! $managed; then
         # Append one scoped stanza and leave all existing bytes intact.
-        printf '\n%s\n' "$marker" \
+        printf '%s\n' '' "$marker" \
             "Host $context" '    HostName 127.0.0.1' "    Port $port" "    User $login" \
             "    HostKeyAlias $context" "    IdentityFile \"$identity_win\"" \
             "    UserKnownHostsFile \"$known_hosts_win\"" '    GlobalKnownHostsFile none' \

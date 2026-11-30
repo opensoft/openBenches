@@ -84,7 +84,10 @@ workbenches_install_docker
             shim.parent.mkdir(parents=True)
             shim.write_text('''#!/bin/bash
 case "$1:$2" in
-    info:*) [[ ${QA_ENGINE_UP:-0} == 1 ]] && echo linux ;;
+    info:*)
+        if [[ ${QA_ENGINE_UP:-0} == 1 ]]; then echo linux
+        elif [[ ${QA_PROBE_TERM:-0} == 1 ]]; then kill -TERM "$$"
+        else exit 1; fi ;;
     context:inspect) printf '%s\\n' "${QA_ENDPOINT:-unix:///var/run/docker.sock}" ;;
     context:show) printf '%s\\n' "${QA_CONTEXT:-default}" ;;
     *) exit 1 ;;
@@ -149,6 +152,18 @@ workbenches_install_docker
         result = self.run_ubuntu_wsl_docker('workbenches_install_docker', answer=b'Q\n')
         self.assertEqual(result.returncode, 130, result.stdout + result.stderr)
         self.assertNotIn('sudo:', result.stdout)
+
+    def test_terminated_shim_probe_does_not_cancel_install(self):
+        result = self.run_ubuntu_wsl_docker('''
+sudo() {
+    printf 'sudo: %s\\n' "$*"
+    if [[ "$1" == systemctl ]]; then export QA_ENGINE_UP=1; fi
+}
+ensure_docker --install
+''', answer=b'1\n', QA_PROBE_TERM='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('sudo: apt-get update', result.stdout)
+        self.assertIn('Docker is available and its daemon is accessible.', result.stdout)
 
     def test_healthy_engine_is_reused_even_if_docker_command_is_a_windows_shim(self):
         result = self.run_ubuntu_wsl_docker('workbenches_docker_state; ensure_docker --install', QA_ENGINE_UP='1')

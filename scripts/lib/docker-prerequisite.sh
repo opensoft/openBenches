@@ -7,8 +7,13 @@ workbenches_is_wsl() {
 
 workbenches_docker_info() {
     local kind
-    kind="$(workbenches_bounded 8 docker info --format '{{.OSType}}' 2>/dev/null)" || return "$?"
-    [[ "$kind" == linux ]]
+    if kind="$(workbenches_bounded 8 docker info --format '{{.OSType}}' 2>/dev/null)"; then
+        [[ "$kind" == linux ]]
+    else
+        # The bounded probe also sends TERM on timeout. A timed-out CLI is
+        # unavailable, not a request to cancel the installer.
+        case "$?" in 130) return 130 ;; *) return 1 ;; esac
+    fi
 }
 
 workbenches_docker_os() {

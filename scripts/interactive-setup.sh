@@ -161,6 +161,8 @@ setup_status_label() {
         installed|ready) printf 'Ready' ;;
         configured) printf 'Configured' ;;
         missing) printf 'Missing' ;;
+        access_required) printf 'Access required' ;;
+        needs_config) printf 'Needs configuration' ;;
         optional|'not configured') printf 'Not configured' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -482,7 +484,11 @@ activate_requirement() {
                 ensure_workstation_requirements || result=$?
             fi
             setup_propagate_cancel "$result"
-            [[ "$result" == 0 ]] || requirements_notice="$action failed. Check Docker access and try again." ;;
+            case "$result" in
+                0) ;;
+                75) requirements_notice='Open a new shell in this Ubuntu distro and rerun ./setup.sh to use Docker access.' ;;
+                *) requirements_notice="$action failed. Check Docker access and try again." ;;
+            esac ;;
     esac
     refresh_component_statuses
     draw_ui

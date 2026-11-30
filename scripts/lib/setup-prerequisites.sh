@@ -64,6 +64,7 @@ ensure_workstation_requirements() {
         if ensure_docker "--${action,,}"; then :; else
             local requirement_status=$?
             case "$requirement_status" in 130|143) return "$requirement_status" ;; esac
+            [[ "$requirement_status" != 75 ]] || return 75
             echo 'Resolve the Docker issue above, then press R to recheck (Q quits).'
         fi
     done

@@ -4,9 +4,14 @@
 set -euo pipefail
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[[ $# == 3 ]] || fail 'Expected a Linux login, port and client public key.'
-login=$1 port=$2 client_key=$3
-[[ -n "${WSL_DISTRO_NAME:-}" && "$(id -u)" == 0 ]] || fail 'Run this helper only in the selected WSL distro.'
+[[ $# == 4 ]] || fail 'Expected a WSL distro, Linux login, port and client public key.'
+distro=$1 login=$2 port=$3 client_key=$4
+# Ubuntu sudo normally clears WSL_DISTRO_NAME. The explicit argument labels
+# this request; every operation still runs inside the current Linux instance.
+[[ "$distro" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,47}$ &&
+   "${WSL_DISTRO_NAME:-$distro}" == "$distro" &&
+   "$(uname -r)" == *[Mm]icrosoft* && "$(id -u)" == 0 ]] ||
+    fail 'Run this helper only in the selected WSL distro.'
 [[ "$(ps -p 1 -o comm=)" == systemd ]] || fail 'This transport requires systemd in Ubuntu WSL.'
 [[ "$login" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$(id -u "$login")" != 0 ]] || fail 'A non-root Linux login is required.'
 [[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ]] || fail 'Choose a port from 1024 to 65535.'

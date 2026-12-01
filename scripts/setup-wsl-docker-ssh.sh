@@ -101,7 +101,7 @@ else
     [[ "$client_key" =~ $key_pattern ]] || fail 'Invalid dedicated Ed25519 public key.'
 
     echo "Configuring the separate loopback-only SSH service inside $WSL_DISTRO_NAME..."
-    provisioned="$(sudo /bin/bash "$root/lib/wsl-docker-ssh-host.sh" "$login" "$port" "$client_key")" ||
+    provisioned="$(sudo /bin/bash "$root/lib/wsl-docker-ssh-host.sh" "$WSL_DISTRO_NAME" "$login" "$port" "$client_key")" ||
         fail 'The scoped WSL SSH service could not be configured.'
     host_key="$(sed -n 's/^OPENBENCHES_HOST_KEY=//p' <<< "$provisioned")"
     [[ "$host_key" =~ $key_pattern ]] || fail 'The selected distro did not return one valid host key.'

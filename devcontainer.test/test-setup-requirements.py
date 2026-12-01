@@ -88,6 +88,29 @@ printf '%s\\n' "$requirements_notice"
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('--docker-ssh [--check]', result.stderr)
 
+    def test_ssh_host_guard_accepts_explicit_distro_after_sudo_filters_env(self):
+        driver = '''
+id() { echo 0; }
+uname() { echo "$QA_KERNEL"; }
+ps() { echo init; }  # Stop before any privileged operations in this test.
+source "$1" "$QA_DISTRO" tester 22461 unused
+'''
+        helper = ROOT / 'scripts/lib/wsl-docker-ssh-host.sh'
+        for kernel, distro, inherited, expected in (
+                ('microsoft-standard-WSL2', 'Test-Ubuntu', '', 'requires systemd'),
+                ('generic', 'Test-Ubuntu', '', 'only in the selected WSL distro'),
+                ('microsoft-standard-WSL2', 'Test-Ubuntu', 'Other-Ubuntu', 'only in the selected WSL distro'),
+                ('microsoft-standard-WSL2', 'bad/name', '', 'only in the selected WSL distro')):
+            with self.subTest(kernel=kernel, distro=distro, inherited=inherited):
+                env = dict(os.environ, QA_KERNEL=kernel, QA_DISTRO=distro)
+                env.pop('WSL_DISTRO_NAME', None)
+                if inherited:
+                    env['WSL_DISTRO_NAME'] = inherited
+                result = subprocess.run(['bash', '-c', driver, 'qa', str(helper)], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expected, result.stderr)
+
     def test_missing_wsl_docker_offers_desktop_and_preserves_windows_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

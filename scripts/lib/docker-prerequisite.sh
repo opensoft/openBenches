@@ -135,7 +135,7 @@ workbenches_install_docker() {
 
 ensure_docker() {
     local choice status endpoint selected_action="${1:-}"
-    if workbenches_docker_info; then
+    if command -v docker >/dev/null 2>&1 && workbenches_docker_info; then
         echo "Docker is available and its daemon is accessible."
         return 0
     else

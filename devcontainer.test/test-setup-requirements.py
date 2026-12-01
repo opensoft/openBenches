@@ -60,18 +60,211 @@ ensure_setup_platform
         self.assertIn('wsl --install -d Ubuntu', result.stdout)
         self.assertIn('run ./setup.sh there', result.stdout)
 
+    def test_ssh_setup_is_explicit_and_requires_native_tools_ready(self):
+        driver = f'''source "{ROOT}/scripts/interactive-setup.sh"
+init_components
+draw_ui() {{ :; }}
+stop_status_loader() {{ :; }}
+setup_required_ready() {{ [[ "$QA_READY" == 1 ]]; }}
+bash() {{ [[ "$1" == */setup-wsl-docker-ssh.sh ]] || return 99; echo ssh-opt-in; }}
+CURRENT_SECTION="$QA_SECTION"
+handle_input
+printf '%s\\n' "$requirements_notice"
+'''
+        for section, ready, expected_calls in ((0, 1, 0), (3, 0, 0), (3, 1, 1)):
+            with self.subTest(section=section, ready=ready), tempfile.TemporaryDirectory() as home:
+                result = subprocess.run(
+                    ['bash', '-c', driver], input='S\n', capture_output=True, text=True, timeout=10,
+                    env=dict(os.environ, HOME=home, WSL_DISTRO_NAME='qa', QA_READY=str(ready),
+                             QA_SECTION=str(section)))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.count('ssh-opt-in'), expected_calls)
+                if section == 3 and not ready:
+                    self.assertIn('Get native Docker and Tools ready', result.stdout)
+
+    def test_ssh_opt_in_refuses_a_system_port_before_touching_windows(self):
+        result = subprocess.run(['bash', str(ROOT / 'setup.sh'), '--docker-ssh', '22'],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('--docker-ssh [--check]', result.stderr)
+
+    def test_ssh_host_guard_accepts_explicit_distro_after_sudo_filters_env(self):
+        driver = '''
+id() { echo 0; }
+uname() { echo "$QA_KERNEL"; }
+ps() { echo init; }  # Stop before any privileged operations in this test.
+source "$1" "$QA_DISTRO" tester 22461 unused
+'''
+        helper = ROOT / 'scripts/lib/wsl-docker-ssh-host.sh'
+        for kernel, distro, inherited, expected in (
+                ('microsoft-standard-WSL2', 'Test-Ubuntu', '', 'requires systemd'),
+                ('generic', 'Test-Ubuntu', '', 'only in the selected WSL distro'),
+                ('microsoft-standard-WSL2', 'Test-Ubuntu', 'Other-Ubuntu', 'only in the selected WSL distro'),
+                ('microsoft-standard-WSL2', 'bad/name', '', 'only in the selected WSL distro')):
+            with self.subTest(kernel=kernel, distro=distro, inherited=inherited):
+                env = dict(os.environ, QA_KERNEL=kernel, QA_DISTRO=distro)
+                env.pop('WSL_DISTRO_NAME', None)
+                if inherited:
+                    env['WSL_DISTRO_NAME'] = inherited
+                result = subprocess.run(['bash', '-c', driver, 'qa', str(helper)], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expected, result.stderr)
+
     def test_missing_wsl_docker_offers_desktop_and_preserves_windows_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             powershell = directory / 'powershell.exe'
             powershell.write_text('#!/bin/bash\nprintf "%s" "$*" > "$HOME/command"\nexit 7\n'); powershell.chmod(0o755)
-            command = f'source "{ROOT}/scripts/lib/docker-prerequisite.sh"; workbenches_is_wsl() {{ return 0; }}; workbenches_install_docker'
+            command = f'''source "{ROOT}/scripts/lib/docker-prerequisite.sh"
+workbenches_is_wsl() {{ return 0; }}
+workbenches_docker_os() {{ echo debian; }}
+workbenches_install_docker
+'''
             env = dict(os.environ, HOME=temporary, PATH=temporary + ':' + os.environ['PATH'])
             result = subprocess.run(['bash', '-c', command], env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 7)
             self.assertIn('Docker.DockerDesktop', (directory / 'command').read_text())
             self.assertIn('exit $LASTEXITCODE', (directory / 'command').read_text())
             self.assertIn('WSL Integration', result.stdout)
+
+    def run_ubuntu_wsl_docker(self, body, *, answer=None, **overrides):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            shim = home / 'Docker/Docker/resources/bin/docker'
+            shim.parent.mkdir(parents=True)
+            shim.write_text('''#!/bin/bash
+case "$1:$2" in
+    info:*)
+        if [[ ${QA_ENGINE_UP:-0} == 1 ]]; then echo linux
+        elif [[ ${QA_PROBE_TERM:-0} == 1 ]]; then kill -TERM "$$"
+        else exit 1; fi ;;
+    context:inspect) printf '%s\\n' "${QA_ENDPOINT:-unix:///var/run/docker.sock}" ;;
+    context:show) printf '%s\\n' "${QA_CONTEXT:-default}" ;;
+    *) exit 1 ;;
+esac
+''')
+            shim.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=f'{shim.parent}:/usr/bin:/bin',
+                       DOCKER_CONFIG=str(home / '.docker'), DOCKER_HOST='', DOCKER_CONTEXT='', **overrides)
+            driver = f'''source "{ROOT}/scripts/lib/setup-prerequisites.sh"
+workbenches_is_wsl() {{ return 0; }}
+workbenches_docker_os() {{ echo ubuntu; }}
+workbenches_wsl_state() {{ echo up; }}
+workbenches_docker_socket_exists() {{ return 1; }}
+workbenches_docker_socket_denied() {{ [[ ${{QA_DENIED:-0}} == 1 ]]; }}
+systemctl() {{
+    case "$1:$3" in
+        show:LoadState) printf '%s\\n' "${{QA_UNIT:-not-found}}" ;;
+        show:ActiveState) printf '%s\\n' "${{QA_SERVICE:-inactive}}" ;;
+        is-active:docker.service) [[ ${{QA_SERVICE:-inactive}} == active ]] ;;
+        *) return 1 ;;
+    esac
+}}
+ps() {{ echo systemd; }}
+sudo() {{ printf 'sudo: %s\\n' "$*"; }}
+{body}
+'''
+            if answer is None:
+                return subprocess.run(['bash', '-c', driver], stdin=subprocess.DEVNULL, env=env,
+                                      capture_output=True, text=True, timeout=15)
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen(['bash', '-c', driver], env=env, stdin=slave,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+                    os.close(slave)
+                    slave = -1
+                    os.write(master, answer)
+                    try:
+                        stdout, stderr = process.communicate(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
+                        raise
+                    return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+            finally:
+                if slave != -1:
+                    os.close(slave)
+                os.close(master)
+
+    def test_windows_docker_shim_on_clean_ubuntu_offers_native_install(self):
+        result = self.run_ubuntu_wsl_docker('''
+state="$(workbenches_docker_state)"
+echo "$state:$(workbenches_requirement_action docker "$state")"
+workbenches_install_docker
+''', answer=b'1\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('missing:Install', result.stdout)
+        self.assertIn('sudo: apt-get update', result.stdout)
+        self.assertIn('sudo: apt-get install -y --no-remove docker.io docker-compose-v2 docker-buildx', result.stdout)
+        self.assertIn('sudo: systemctl start docker.service', result.stdout)
+
+    def test_install_is_cancelable_before_any_privileged_command(self):
+        result = self.run_ubuntu_wsl_docker('workbenches_install_docker', answer=b'Q\n')
+        self.assertEqual(result.returncode, 130, result.stdout + result.stderr)
+        self.assertNotIn('sudo:', result.stdout)
+
+    def test_terminated_shim_probe_does_not_cancel_install(self):
+        result = self.run_ubuntu_wsl_docker('''
+sudo() {
+    printf 'sudo: %s\\n' "$*"
+    if [[ "$1" == systemctl ]]; then export QA_ENGINE_UP=1; fi
+}
+ensure_docker --install
+''', answer=b'1\n', QA_PROBE_TERM='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('sudo: apt-get update', result.stdout)
+        self.assertIn('Docker is available and its daemon is accessible.', result.stdout)
+
+    def test_healthy_engine_is_reused_even_if_docker_command_is_a_windows_shim(self):
+        result = self.run_ubuntu_wsl_docker('workbenches_docker_state; ensure_docker --install', QA_ENGINE_UP='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.startswith('up\n'))
+        self.assertNotIn('sudo:', result.stdout)
+
+    def test_unreachable_context_is_not_replaced(self):
+        driver = '''
+state="$(workbenches_docker_state)"
+echo "$state:$(workbenches_requirement_action docker "$state")"
+ensure_docker --install
+'''
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                configure = ('mkdir -p "$DOCKER_CONFIG"; touch "$DOCKER_CONFIG/config.json";\n' if saved
+                             else 'export DOCKER_HOST=ssh://qa-remote;\n')
+                result = self.run_ubuntu_wsl_docker(configure + driver,
+                                                    QA_CONTEXT='custom', QA_ENDPOINT='ssh://qa-remote')
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('needs_config:Configure', result.stdout)
+                self.assertNotIn('sudo:', result.stdout)
+
+    def test_native_service_down_and_access_denied_are_distinct(self):
+        driver = 'state="$(workbenches_docker_state)"; echo "$state:$(workbenches_requirement_action docker "$state")"'
+        for service, denied, expected in (('inactive', '0', 'down:Start'),
+                                          ('active', '1', 'access_required:Configure'),
+                                          ('active', '0', 'needs_config:Configure')):
+            with self.subTest(service=service, denied=denied):
+                result = self.run_ubuntu_wsl_docker(driver, QA_UNIT='loaded',
+                                                    QA_SERVICE=service, QA_DENIED=denied)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_group_approval_requires_a_fresh_login_before_tools(self):
+        driver = '''
+id() { case "$1" in -un) echo qa-user ;; -nG) echo "${QA_GROUPS:-qa-user}" ;; esac; }
+stat() { echo docker; }
+ensure_docker --configure
+'''
+        for groups, answer, expected, changes_group in (
+                ('qa-user', b'n\n', 1, False), ('qa-user', b'y\n', 75, True),
+                ('qa-user docker', b'', 75, False)):
+            with self.subTest(groups=groups, answer=answer):
+                result = self.run_ubuntu_wsl_docker(driver, answer=answer, QA_UNIT='loaded',
+                                                    QA_SERVICE='active', QA_DENIED='1', QA_GROUPS=groups)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertEqual('sudo: usermod -aG docker qa-user' in result.stdout, changes_group)
+                if expected == 75:
+                    self.assertIn('open a new shell in this Ubuntu distro', result.stdout)
 
     def test_setup_stops_before_selection_and_accounts_when_docker_is_missing(self):
         with tempfile.TemporaryDirectory() as temporary:

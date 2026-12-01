@@ -40,7 +40,9 @@ command() {
 docker() {
     printf 'docker %s\\n' "$*" >> "$TEST_LOG"
     if [[ "$1" == info ]]; then
-        [[ "$TEST_ACCESS" == 1 || -f "$TEST_STATE/accessible" ]]
+        [[ "$*" == 'info --format {{.OSType}}' && ( "$TEST_ACCESS" == 1 || -f "$TEST_STATE/accessible" ) ]] ||
+            return 1
+        printf 'linux\\n'
     else
         printf '%s\\n' "$TEST_ENDPOINT"
     fi
@@ -65,7 +67,7 @@ if ensure_docker "${TEST_SELECTED_ACTION:-}"; then exit 0; else exit $?; fi
 ''')
         self.env = {
             **os.environ,
-            "TEST_HELPER": str(ROOT / "scripts/lib/docker-prerequisite.sh"),
+            "TEST_HELPER": str(ROOT / "scripts/lib/setup-prerequisites.sh"),
             "TEST_LOG": str(self.actions), "TEST_STATE": str(self.directory),
             "TEST_OS": "arch", "TEST_INSTALLED": "1", "TEST_ACCESS": "1",
             "TEST_ENDPOINT": "unix:///var/run/docker.sock", "TEST_SERVICE_ACTIVE": "0",
@@ -119,7 +121,7 @@ if ensure_docker "${TEST_SELECTED_ACTION:-}"; then exit 0; else exit $?; fi
     def test_accessible_docker_needs_no_install_or_privilege_prompt(self):
         status, _, actions = self.run_driver()
         self.assertEqual(status, 0)
-        self.assertEqual(actions, ["docker info"])
+        self.assertEqual(actions, ["docker info --format {{.OSType}}"])
 
     def test_missing_docker_noninteractive_stops_without_installing(self):
         status, output, actions = self.run_driver(TEST_INSTALLED="0")
@@ -141,7 +143,7 @@ if ensure_docker "${TEST_SELECTED_ACTION:-}"; then exit 0; else exit $?; fi
                 self.actions.unlink(missing_ok=True)
                 status, _, actions = self.run_driver(terminal=True, answer=b"y\n", TEST_INSTALLED="0", TEST_OS=os_id)
                 self.assertEqual(status, 0)
-                self.assertEqual(actions, ["sudo pacman -S --needed docker docker-compose docker-buildx", "docker info"])
+                self.assertEqual(actions, ["sudo pacman -S --needed docker docker-compose docker-buildx", "docker info --format {{.OSType}}"])
 
     def test_other_existing_linux_installers_still_work(self):
         for os_id, expected in (
@@ -154,7 +156,7 @@ if ensure_docker "${TEST_SELECTED_ACTION:-}"; then exit 0; else exit $?; fi
                 self.actions.unlink(missing_ok=True)
                 status, _, actions = self.run_driver(terminal=True, answer=b"y\n", TEST_INSTALLED="0", TEST_OS=os_id)
                 self.assertEqual(status, 0)
-                self.assertEqual(actions, expected + ["docker info"])
+                self.assertEqual(actions, expected + ["docker info --format {{.OSType}}"])
 
     def test_install_failure_and_cancellation_stop_before_daemon_check(self):
         for failure in (1, 130, 143):
@@ -176,7 +178,7 @@ if ensure_docker "${TEST_SELECTED_ACTION:-}"; then exit 0; else exit $?; fi
         status, _, actions = self.run_driver(terminal=True, answer=b"y\n", TEST_ACCESS="0")
         self.assertEqual(status, 0)
         self.assertIn("sudo systemctl start docker.service", actions)
-        self.assertEqual(actions[-1], "docker info")
+        self.assertEqual(actions[-1], "docker info --format {{.OSType}}")
 
     def test_start_decline_does_not_change_daemon(self):
         status, _, actions = self.run_driver(terminal=True, answer=b"n\n", TEST_ACCESS="0")

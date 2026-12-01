@@ -39,10 +39,15 @@ create the Linux user, and rerun setup there. For a WSL 1 distribution, the requ
 reopen the distribution after conversion.
 See [Microsoft's WSL installation guide](https://learn.microsoft.com/en-us/windows/wsl/install).
 
-Inside WSL, a missing Docker installation offers Docker Desktop through WinGet.
-Start Docker Desktop, use Linux containers and its WSL 2 backend, and enable
-the current distribution in Settings → Resources → WSL Integration. Recheck
-readiness after changing settings. See [Docker's WSL integration guide](https://docs.docker.com/desktop/features/wsl/use-wsl/).
+On Ubuntu WSL 2 with systemd, **Docker: Missing → Install** offers native Docker
+inside the current Ubuntu distro or Docker Desktop for Windows. The native
+option uses Ubuntu packages (Engine, Compose, and Buildx) and does not enable
+Desktop integration, replace an existing engine, or change Docker contexts.
+If approved Docker group access requires a new login, reopen the same Ubuntu
+distro and rerun setup. Tools starts only after Docker works for your user.
+If you choose Desktop, start Docker Desktop, use its WSL 2 backend and Linux
+containers, and enable the current distro under Settings → Resources → WSL
+Integration. See [Docker's WSL integration guide](https://docs.docker.com/desktop/features/wsl/use-wsl/).
 Linux setup can offer to start an installed local Docker service or add the
 current user to its Docker group. Group changes require signing out and back in;
 Docker group membership grants administrator-equivalent machine access.
@@ -64,9 +69,34 @@ Service buttons follow the current state:
 
 | Service | Missing | Down | Up |
 |---|---|---|---|
-| Docker | Install | Start | Check |
+| Docker | Install | Start for a stopped local service | Check |
 | Tools | Install | Start | Check |
 | Vault | Install | Start | Connect, or Sign out when signed in |
+
+For Ubuntu WSL, **Configure** is shown instead of **Start** when Docker access
+or the selected context needs attention. A Windows Docker launcher alone
+does not count as a native engine.
+
+### Optional: Windows Docker SSH
+
+Local benches do not require an SSH server. After native Docker and Tools are
+ready, press **S** on Requirements, or run `./setup.sh --docker-ssh` from the
+Ubuntu WSL distro you want to use. Windows needs the OpenSSH and Docker
+clients, and the Ubuntu user must already have local Docker access.
+
+With approval, setup installs OpenSSH in the selected distro if needed, creates
+its own loopback-only SSH service, and adds a dedicated Windows key, pinned
+host key, SSH alias, and Docker context. The key can control Docker, which is
+privileged access within that distro; it cannot open an SSH shell or forward
+ports. Existing keys, listeners, and contexts are not replaced, and the
+Windows default Docker context remains unchanged.
+
+The default loopback port is `22461`. If it is in use, choose an unused port
+with `./setup.sh --docker-ssh PORT`; use that same port for
+`./setup.sh --docker-ssh --check PORT` on later checks. On Windows, verify with
+`docker --context wb-wsl-<lowercase-distro> version` or list containers with
+`docker --context wb-wsl-<lowercase-distro> ps`. A host-key mismatch is a
+stop condition, not a reason to remove the old pin.
 
 Focus a service and press Enter or Space to activate its button immediately.
 This does not apply queued bench/tool changes. Install/Start resolves required

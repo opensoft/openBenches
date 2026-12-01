@@ -161,6 +161,8 @@ setup_status_label() {
         installed|ready) printf 'Ready' ;;
         configured) printf 'Configured' ;;
         missing) printf 'Missing' ;;
+        access_required) printf 'Access required' ;;
+        needs_config) printf 'Needs configuration' ;;
         optional|'not configured') printf 'Not configured' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -386,6 +388,9 @@ draw_requirements() {
         draw_requirement_item "$item" optional
     done
     setup_panel_bottom
+    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
+        printf '\nS Windows Docker SSH (optional)\n'
+    fi
     [[ -z "$requirements_notice" ]] || printf '\n%b%s%b\n' "$YELLOW" "${requirements_notice:0:$setup_ui_width}" "$NC"
 }
 
@@ -482,7 +487,11 @@ activate_requirement() {
                 ensure_workstation_requirements || result=$?
             fi
             setup_propagate_cancel "$result"
-            [[ "$result" == 0 ]] || requirements_notice="$action failed. Check Docker access and try again." ;;
+            case "$result" in
+                0) ;;
+                75) requirements_notice='Open a new shell in this Ubuntu distro and rerun ./setup.sh to use Docker access.' ;;
+                *) requirements_notice="$action failed. Check Docker access and try again." ;;
+            esac ;;
     esac
     refresh_component_statuses
     draw_ui
@@ -1380,6 +1389,24 @@ handle_input() {
         esac
     else
         case "$key" in
+            s|S)
+                if [[ "$CURRENT_SECTION" == 3 && -n "${WSL_DISTRO_NAME:-}" ]]; then
+                    if ! setup_required_ready; then
+                        requirements_notice='Get native Docker and Tools ready before configuring Docker SSH.'
+                    else
+                        stop_status_loader
+                        printf '%b\033[%d;1H' "$SHOW_CURSOR" "$(( ${#setup_ui_previous_lines[@]} + 1 ))"
+                        setup_ui_painted=false
+                        if bash "$SCRIPT_DIR/setup-wsl-docker-ssh.sh"; then
+                            requirements_notice='Windows Docker SSH is ready.'
+                        else
+                            requirements_notice='Windows Docker SSH was not enabled. See the output above.'
+                        fi
+                        read -r -p 'Press Enter to return to setup: ' _ || :
+                    fi
+                    draw_ui
+                fi
+                ;;
             ' '|d|D) # Space toggles install/update; D toggles explicit removal.
                 if [[ "$CURRENT_SECTION" == 4 ]]; then
                     [[ "$key" != ' ' ]] || activate_profile || return "$?"

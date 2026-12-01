@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Docker-only bootstrap for setup's Python, jq, Git and curl. No host packages.
+declare -F workbenches_missing_wsl_engine >/dev/null ||
+    source "$(dirname "${BASH_SOURCE[0]}")/docker-prerequisite.sh"
 WORKBENCHES_TOOLS_ROOT="${WORKBENCHES_TOOLS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 WORKBENCHES_TOOLS_CONTAINER="${WORKBENCHES_TOOLS_CONTAINER:-workbenches-tools}"
 WORKBENCHES_TOOLS_IMAGE="${WORKBENCHES_TOOLS_IMAGE:-workbenches/tools:2026.10.15-v1}"
@@ -53,6 +55,7 @@ workbenches_requirement_action() {
     case "$state" in
         missing) printf Install ;;
         down) printf Start ;;
+        needs_config|access_required) printf Configure ;;
         up)
             if [[ "$key" == vault ]]; then
                 if [[ "$account" == loading ]]; then printf Loading
@@ -76,6 +79,8 @@ workbenches_requirement_rows() {
     case "$state" in
         up) printf 'docker\tDocker\tup\tLinux containers and daemon access are available.\n' ;;
         missing) printf 'docker\tDocker\tmissing\tInstall Docker to run workBenches.\n' ;;
+        access_required) printf 'docker\tDocker\taccess_required\tThe local Docker socket is not accessible to this shell.\n' ;;
+        needs_config) printf 'docker\tDocker\tneeds_config\tCheck your Docker context, engine, or Desktop integration.\n' ;;
         *) printf 'docker\tDocker\tdown\tStart Docker, select Linux containers, or fix daemon access.\n' ;;
     esac
     printf 'setup_tools\tTools\t%s\tPython 3, jq, Git and curl run in workBenches/tools.\n' "$(workbenches_tools_state "$state")"
@@ -102,25 +107,52 @@ workbenches_runtime_docker() {
     fi
 }
 
+workbenches_selected_docker_endpoint() {
+    if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+        workbenches_bounded 8 docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}' 2>/dev/null
+    elif [[ -n "${DOCKER_HOST:-}" ]]; then
+        printf '%s\n' "$DOCKER_HOST"
+    else
+        workbenches_bounded 8 docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null
+    fi
+}
+
 workbenches_pin_docker() {
     local endpoint
-    if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
-        endpoint="$(workbenches_bounded 8 docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 1
-    elif [[ -n "${DOCKER_HOST:-}" ]]; then
-        endpoint=$DOCKER_HOST
-    else
-        endpoint="$(workbenches_bounded 8 docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 1
-    fi
+    endpoint="$(workbenches_selected_docker_endpoint)" || return 1
     [[ "$endpoint" == unix:///* ]] || { echo 'Tools requires the selected local Docker engine.' >&2; return 1; }
     WORKBENCHES_DOCKER_ENDPOINT=$endpoint
     export WORKBENCHES_DOCKER_ENDPOINT
 }
 
 workbenches_docker_state() {
-    if ! command -v docker >/dev/null 2>&1; then printf 'missing\n'; return; fi
-    local kind
-    kind="$(workbenches_bounded 8 docker info --format '{{.OSType}}' 2>/dev/null)" || { printf 'down\n'; return; }
-    if [[ "$kind" == linux ]]; then printf 'up\n'; else printf 'down\n'; fi
+    local endpoint socket
+    if ! command -v docker >/dev/null 2>&1; then
+        if workbenches_ubuntu_wsl && ! workbenches_missing_wsl_engine; then
+            printf 'needs_config\n'
+        else
+            printf 'missing\n'
+        fi
+        return
+    fi
+    if workbenches_docker_info; then printf 'up\n'; return; fi
+    if workbenches_missing_wsl_engine; then printf 'missing\n'; return; fi
+    if workbenches_ubuntu_wsl; then
+        endpoint="$(workbenches_selected_docker_endpoint)" || endpoint=''
+        if workbenches_local_docker_service "$endpoint"; then
+            case "$(systemctl show -p ActiveState --value docker.service 2>/dev/null)" in
+                inactive|failed) printf 'down\n'; return ;;
+            esac
+            socket="${endpoint#unix://}"
+            if workbenches_docker_socket_denied "$socket"; then
+                printf 'access_required\n'
+                return
+            fi
+        fi
+        printf 'needs_config\n'
+        return
+    fi
+    printf 'down\n'
 }
 
 workbenches_managed_state() {

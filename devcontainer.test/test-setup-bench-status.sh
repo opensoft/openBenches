@@ -44,23 +44,54 @@ done
 for remote in https://github.com/other/testBench.git https://example.com/opensoft/testBench.git; do
     git -C "$bench_dir" remote set-url origin "$remote"
     assert_status 'needs check' "reject different repository: $remote"
+    [[ "$(check_component_status bench_testBench --detail)" == $'needs check\tGit origin does not match the expected bench repository.' ]]
 done
 
 git -C "$bench_dir" remote set-url origin https://github.com/opensoft/testBench.git
 mv "$bench_dir/.git" "$test_root/bench-git-dir"
-printf 'gitdir: %s\n' "$test_root/bench-git-dir" > "$bench_dir/.git"
+printf 'gitdir: ../../bench-git-dir\n' > "$bench_dir/.git"
 assert_status installed 'gitfile checkout (submodule layout)'
 bench_runtime_status[testBench]='needs setup'
 assert_status 'needs setup' 'cloned source without an installed image is not installed'
 bench_runtime_status[testBench]='needs check'
 assert_status 'needs check' 'unknown Docker inventory is not reported as installed'
+[[ "$(check_component_status bench_testBench --detail)" == $'needs check\tCould not verify the bench checkout or Docker inventory.' ]]
 bench_runtime_status[testBench]=installed
 mv "$bench_dir/.devcontainer" "$test_root/bench-infrastructure"
 assert_status 'needs setup' 'checkout without bench infrastructure needs setup'
 mv "$test_root/bench-infrastructure" "$bench_dir/.devcontainer"
-printf 'gitdir: %s\n' "$test_root/missing-git-dir" > "$bench_dir/.git"
+printf 'gitdir: ../../missing-git-dir\n' > "$bench_dir/.git"
 assert_status 'not installed' 'invalid gitfile is not a checkout'
 rm "$bench_dir/.git"
 git init -q "$test_root"
 git -C "$test_root" remote add origin https://github.com/opensoft/testBench.git
 assert_status 'not installed' 'placeholder inside parent checkout is not a bench checkout'
+
+# Exercise the real footer without touching the workstation or running discovery.
+(
+    init_components --loading
+    bench_items=(testBench)
+    CURRENT_SECTION=0
+    current_selection=0
+    component_description[bench_testBench]=testBench
+    component_status[bench_testBench]='needs check'
+    requirement_detail[bench_testBench]='Git origin does not match the expected bench repository.'
+    for setup_ui_width in 36 80; do
+        footer="$(draw_setup_footer)"
+        [[ "$footer" == *'Selection blocked. R refreshes.'* && "$footer" == *'Space Blocked'* ]]
+        [[ "$footer" == *'Git origin does not match'* ]]
+        legend="$(SILVER_MUTED='' NC='' draw_setup_legend)"
+        for label in '✓ Ready' '⚠ Needs attention' '✗ Not ready' '… Checking' '· Optional' \
+                     '[ ] No change' '[✓] Change selected' '[X] Remove selected' '▶ Focus'; do
+            [[ "$legend" == *"$label"* ]]
+        done
+        while IFS= read -r line; do (( ${#line} <= setup_ui_width )); done <<< "$legend"
+    done
+    component_status[bench_testBench]='needs setup'
+    footer="$(draw_setup_footer)"
+    [[ "$footer" == *'Space Select'* && "$footer" != *'Selection blocked'* && "$footer" != *'Git origin'* ]]
+    CURRENT_SECTION=3
+    legend="$(draw_setup_legend)"
+    [[ "$legend" == *'! Needs attention'* && "$legend" == *'› Focus'* && "$legend" != *'Plan:'* ]]
+)
+printf 'PASS: setup legend, responsive wrapping, and focused selection guidance\n'

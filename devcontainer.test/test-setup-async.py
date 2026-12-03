@@ -71,9 +71,12 @@ class AsyncSetupTests(unittest.TestCase):
     def test_loaded_catalog_preserves_selection_and_focus_and_rejects_unknown_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary) / 'snapshot'; directory.mkdir()
-            (directory / 'catalog').write_text('flutterBench\npyBench\n')
-            (directory / 'bench_pyBench.row').write_text('installed\t\n')
-            (directory / 'unknown.row').write_text('installed\t\n')
+            (directory / 'catalog').write_bytes(b'flutterBench\npyBench\n')
+            (directory / 'bench_pyBench.row').write_bytes(b'installed\t\n')
+            (directory / 'bench_flutterBench.row').write_bytes(
+                b'needs check\tGit origin does not match the expected bench repository.\n'
+            )
+            (directory / 'unknown.row').write_bytes(b'installed\t\n')
             (directory / 'done').touch()
             command = f'''source "{ROOT}/scripts/interactive-setup.sh"
 init_components --loading
@@ -89,6 +92,10 @@ poll_status_loader
 [[ "${{component_checked[bench_pyBench]}}" == true && "${{component_action[bench_pyBench]}}" == uninstall ]] || exit 22
 [[ "${{component_status[bench_pyBench]}}" == installed ]] || exit 23
 [[ -z "${{component_status[unknown]:-}}" ]] || exit 24
+[[ "${{component_status[bench_flutterBench]}}" == 'needs check' ]] || exit 25
+[[ "${{requirement_detail[bench_flutterBench]}}" == 'Git origin does not match the expected bench repository.' ]] || exit 26
+initialize_loading_statuses
+[[ -z "${{requirement_detail[bench_flutterBench]:-}}" ]] || exit 27
 '''
             result = subprocess.run(['bash', '-c', command, 'snapshot', str(directory)], capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

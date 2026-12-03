@@ -83,6 +83,21 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
         seconds, nanos = divmod(time.time_ns(), 10**9)
         return f'{seconds}.{nanos:09d}'
 
+    def verify_preserved(container, before, since):
+        after = inspect(container)
+        for key in ('Id', 'Name', 'Image', 'Config', 'HostConfig', 'RestartCount'):
+            assert after[key] == before[key], f'{container} changed its {key}'
+        # Docker can enumerate the same mount points in a different order.
+        mounts = lambda row: sorted(row['Mounts'], key=lambda item: item['Destination'])
+        assert mounts(after) == mounts(before), f'{container} changed bind or volume mounts'
+        assert after['NetworkSettings']['Networks'] == before['NetworkSettings']['Networks']
+        for key in ('Status', 'Running', 'Paused', 'Restarting', 'Pid', 'StartedAt', 'FinishedAt'):
+            assert after['State'][key] == before['State'][key], f'{container} changed its {key}'
+        events = run(runtime + ['events', '--since', since, '--until', docker_timestamp(),
+                               '--filter', 'type=container', '--filter', f'container={before["Id"]}',
+                               '--format', '{{.Action}}'])
+        assert not events, f'{container} had Docker container events: {events}'
+
     candidates = {}
     sentinel = inspect('py-bench')
     started = docker_timestamp()
@@ -114,38 +129,32 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
                        '--mount', f'type=volume,src={volume},dst=/data', tag, 'true'])
         record = inspect(container)
         assert record['State']['Status'] == 'created' and record['Image'] == snapshot, record['State']
-        candidates[container] = (tag, snapshot, record, files[2])
+        candidates[container] = (tag, snapshot, record, files[2], docker_timestamp())
 
     assert status() == {name: 'snapshot recoverable' for name in benches}
     for index, (name, container) in enumerate(benches.items()):
-        tag, snapshot, before, pin = candidates[container]
+        tag, snapshot, before, pin, since = candidates[container]
         output = setup_tui(repo, b'\x1b[B' * index + b' ', env, expected_status=130,
                            quit_after=b'Recovered (preserved)')
         assert 'Space: Recover existing bench' in output
-        assert inspect(container) == before, f'{container} changed during recovery'
+        verify_preserved(container, before, since)
         assert run(runtime + ['image', 'inspect', '--format', '{{.Id}}', tag]) == snapshot
         assert json.loads(pin.read_text()) == {'services': {container: {'image': tag}}}
         assert status()[name] == 'snapshot preserved'
         print(f'PASS stopped {container} recovery through setup: container, mounts, and rollback unchanged', flush=True)
 
-    tag, _, cloud, _ = candidates['cloud-bench']
+    tag, _, cloud, _, _ = candidates['cloud-bench']
     run(runtime + ['rename', cloud['Id'], 'fixture-retained-cloud-bench'])
     run(runtime + ['create', '--name', 'cloud-bench', '--restart', 'no', tag, 'true'])
     foreign = inspect('cloud-bench')
+    foreign_since = docker_timestamp()
     assert status()['cloudBench'] == 'snapshot unverified'
     result = subprocess.run(['python3', 'scripts/setup-components.py', 'recover-bench', 'cloudBench'],
                             cwd=repo, env=env, capture_output=True, text=True, timeout=30)
-    assert result.returncode != 0 and inspect('cloud-bench') == foreign
+    assert result.returncode != 0
+    verify_preserved('cloud-bench', foreign, foreign_since)
     assert inspect('fixture-retained-cloud-bench')['Id'] == cloud['Id']
-    current = inspect('py-bench')
-    for key in ('Id', 'Name', 'Image', 'Config', 'HostConfig', 'Mounts', 'RestartCount'):
-        assert current[key] == sentinel[key], f'Unrelated running bench changed its {key}'
-    for key in ('Status', 'Running', 'Paused', 'Restarting', 'Pid', 'StartedAt', 'FinishedAt'):
-        assert current['State'][key] == sentinel['State'][key], f'Unrelated running bench changed its {key}'
-    events = run(runtime + ['events', '--since', started, '--until', docker_timestamp(),
-                           '--filter', 'type=container', '--filter', f'container={sentinel["Id"]}',
-                           '--format', '{{.Action}}'])
-    assert not events, f'Unrelated running bench had Docker container events: {events}'
+    verify_preserved('py-bench', sentinel, started)
     print('PASS foreign same-name container refused; retained snapshot and unrelated running bench preserved', flush=True)
 
 

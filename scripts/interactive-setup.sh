@@ -163,6 +163,10 @@ setup_status_label() {
         missing) printf 'Missing' ;;
         access_required) printf 'Access required' ;;
         needs_config) printf 'Needs configuration' ;;
+        'snapshot recoverable') printf 'Recovery available' ;;
+        'snapshot preserved') printf 'Recovered (preserved)' ;;
+        'snapshot protected') printf 'Snapshot protected' ;;
+        'snapshot unverified') printf 'Snapshot not verified' ;;
         optional|'not configured') printf 'Not configured' ;;
         *) printf '%s' "$1" ;;
     esac
@@ -903,10 +907,10 @@ draw_component() {
     if [[ "$status" == loading ]]; then
         status_color="$LOADING_COLOR"
         status_symbol="…"
-    elif [[ "$status" == "installed" || "$status" == "configured" ]]; then
+    elif [[ "$status" == "installed" || "$status" == "configured" || "$status" == 'snapshot preserved' ]]; then
         status_color="$GREEN"
         status_symbol="✓"
-    elif [[ "$status" == "needs creds" || "$status" == "needs setup" || "$status" == "needs check" || "$status" == "needs docker" || "$status" == 'image only' ]]; then
+    elif [[ "$status" == "needs creds" || "$status" == "needs setup" || "$status" == "needs check" || "$status" == "needs docker" || "$status" == 'image only' || "$status" == snapshot\ * ]]; then
         status_color="$YELLOW"
         status_symbol="⚠"
     fi
@@ -1179,6 +1183,9 @@ draw_setup_footer() {
             *) [[ "${component_checked[$selected_item]}" != true ]] || space_hint='Undo' ;;
         esac
         printf '%bNavigation:%b ↑↓ Move  Space %s  ← Tools  G Profiles  P Back\n' "$SILVER_MUTED" "$NC" "$space_hint"
+    elif [[ "${component_status[$selected_item]}" == snapshot\ * ]]; then
+        draw_snapshot_hint "${component_status[$selected_item]}"
+        printf '%bNavigation:%b ↑↓ Move  ←→ Section\n' "$SILVER_MUTED" "$NC"
     else
         printf '%bNavigation:%b ↑↓ Move  ←→ Section  Space Select  D Remove\n' "$SILVER_MUTED" "$NC"
         printf '%b            P Requirements  G Profiles%b\n' "$SILVER_MUTED" "$NC"
@@ -1188,6 +1195,23 @@ draw_setup_footer() {
     else
         printf '%b            R Refresh  Enter Apply  Q Quit%b\n' "$SILVER_MUTED" "$NC"
     fi
+}
+
+draw_snapshot_hint() {
+    case "$1" in
+        'snapshot recoverable')
+            printf '%s\n' 'Space: Recover existing bench' 'Keeps the stopped bench and its rollback.'
+            ;;
+        'snapshot preserved')
+            printf '%s\n' 'Existing bench and rollback preserved.' 'Update and removal are unavailable here.'
+            ;;
+        'snapshot protected')
+            printf '%s\n' 'Recovery requires a stopped snapshot' 'with automatic restart disabled.'
+            ;;
+        'snapshot unverified')
+            printf '%s\n' 'Saved snapshot evidence did not match.' 'The existing container was left alone.'
+            ;;
+    esac
 }
 
 
@@ -1287,10 +1311,10 @@ draw_item_compact() {
     if [[ "$status" == loading ]]; then
         status_color="$LOADING_COLOR"
         status_symbol="…"
-    elif [[ "$status" == "installed" || "$status" == "configured" ]]; then
+    elif [[ "$status" == "installed" || "$status" == "configured" || "$status" == 'snapshot preserved' ]]; then
         status_color="$GREEN"
         status_symbol="✓"
-    elif [[ "$status" == "needs creds" || "$status" == "needs setup" || "$status" == "needs check" || "$status" == "needs docker" || "$status" == 'image only' ]]; then
+    elif [[ "$status" == "needs creds" || "$status" == "needs setup" || "$status" == "needs check" || "$status" == "needs docker" || "$status" == 'image only' || "$status" == snapshot\ * ]]; then
         status_color="$YELLOW"
         status_symbol="⚠"
     elif [[ "$status" == optional ]]; then
@@ -1440,6 +1464,23 @@ handle_input() {
                 [[ -n "$key" ]] || return 0
                 local status="${component_status[$key]}"
                 local is_installed=false
+                case "$status" in
+                    'snapshot recoverable')
+                        [[ "$key" == bench_* && "$input_key" == ' ' ]] || return 0
+                        if [[ "$status_checks_running" == true ]] || ! setup_required_ready; then
+                            requirements_notice='Wait for workstation checks before recovery.'
+                        elif requirements_notice="$(python3 "$SCRIPT_DIR/setup-components.py" recover-bench "${key#bench_}")"; then
+                            component_checked[$key]=false
+                            component_action[$key]=''
+                            refresh_component_statuses
+                        else
+                            requirements_notice='Recovery could not verify or save the snapshot. No container was changed.'
+                        fi
+                        draw_ui
+                        return 0
+                        ;;
+                    snapshot\ *) return 0 ;;
+                esac
                 [[ "$status" != 'needs check' && "$status" != loading ]] || return 0
                 [[ "$status" == "installed" || "$status" == "needs creds" || "$status" == 'image only' ]] && is_installed=true
 
@@ -1828,7 +1869,7 @@ process_selections() {
             active_component="$key"
             local action="${component_action[$key]}"
             local status="${component_status[$key]}"
-            if [[ "$status" == 'needs check' || "$status" == 'needs docker' ]]; then
+            if [[ "$status" == 'needs check' || "$status" == 'needs docker' || "$status" == snapshot\ * ]]; then
                 any_selected=true
                 echo "Needs attention: cannot verify $bench runtime/checkout; refresh after restoring Docker or the expected checkout."
                 failed_components[$active_component]=true; ((fail_count++))

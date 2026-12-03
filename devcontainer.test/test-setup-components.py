@@ -275,6 +275,96 @@ class BenchRemovalTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), 'pyBench\tinstalled\n')
 
 
+class SnapshotRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        (self.root / 'config').mkdir()
+        self.addCleanup(patch.stopall)
+        patch.object(components, 'ROOT', self.root).start()
+        patch.object(components.Path, 'home', return_value=self.root).start()
+        patch.dict(os.environ, DOCKER_HOST='unix:///fixture.sock', DOCKER_CONTEXT='').start()
+        self.image_id = 'sha256:' + 'a' * 64
+        self.inspect = patch.object(components, 'read_command', return_value=subprocess.CompletedProcess(
+            [], 0, self.image_id + '\n', '')).start()
+        self.apply = patch.object(components, 'apply_command', side_effect=AssertionError('Docker mutation')).start()
+
+    def fixture(self, name, repo):
+        path = self.root / 'sysBenches' / name / 'devcontainer.example'
+        path.mkdir(parents=True, exist_ok=True)
+        (self.root / 'config/bench-config.json').write_text(json.dumps({
+            'benches': {name: {'path': 'sysBenches/' + name}}
+        }))
+        suffix = '1' * 12
+        tag = f'localhost/openbenches-local-state/{repo}:before-path-change-{suffix}'
+        base = path / 'docker-compose.yml'
+        migration = self.root / f'docker-compose.openbenches.{repo}.{suffix}.yml'
+        pin = self.root / f'docker-compose.openbenches-state.{repo}.{suffix}.json'
+        base.touch()
+        migration.touch()
+        pin.write_text(json.dumps({'services': {repo: {'image': tag}}}))
+        row = {'Id': 'b' * 64, 'Name': '/' + repo, 'Image': self.image_id, 'Config': {'Image': tag, 'Labels': {
+            'com.docker.compose.project': 'sys-benches', 'com.docker.compose.service': repo,
+            'com.docker.compose.project.working_dir': str(path),
+            'com.docker.compose.project.config_files': ','.join(map(str, (base, migration, pin))),
+        }}, 'HostConfig': {'RestartPolicy': {'Name': 'no'}},
+            'State': {'Status': 'created', 'Running': False}, 'Mounts': [{'Name': 'retained-data'}]}
+        patch.object(components, 'docker_inventory', return_value=({tag}, [row])).start()
+        return row, pin
+
+    def status(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            components.bench_statuses()
+        return output.getvalue().split('\t')[1].strip()
+
+    @unittest.skipUnless(os.name == 'posix', 'private receipt permissions are a POSIX contract')
+    def test_recover_both_stopped_benches_without_mutating_docker(self):
+        for name, repo in components.SNAPSHOT_BENCHES.items():
+            with self.subTest(bench=name):
+                row, pin = self.fixture(name, repo)
+                before = json.dumps(row)
+                self.assertEqual(self.status(), 'snapshot recoverable')
+                components.recover_bench(name)
+                self.assertEqual(self.status(), 'snapshot preserved')
+                record = components.recovery_record(components.snapshot_evidence(name, row, {}))
+                inode = record.stat().st_ino
+                components.recover_bench(name)
+                self.assertEqual(record.stat().st_ino, inode)
+                self.assertEqual(json.dumps(row), before)
+                self.assertTrue(pin.is_file())
+                with self.assertRaisesRegex(ValueError, 'another installation'):
+                    components.uninstall_bench(name)
+                row['Id'] = 'c' * 64
+                self.assertEqual(self.status(), 'snapshot recoverable', 'a replacement must not inherit the record')
+        self.apply.assert_not_called()
+
+    def test_foreign_container_copying_snapshot_tag_is_not_adopted(self):
+        row, _ = self.fixture('cloudBench', 'cloud-bench')
+        row['Config']['Labels']['com.docker.compose.project.working_dir'] = str(self.root)
+        self.assertEqual(self.status(), 'snapshot unverified')
+        with self.assertRaisesRegex(ValueError, 'checkout'):
+            components.recover_bench('cloudBench')
+        self.inspect.assert_not_called()
+        self.apply.assert_not_called()
+        self.assertFalse((self.root / '.local').exists())
+
+    def test_running_snapshot_and_invalid_provenance_are_not_recovered(self):
+        row, pin = self.fixture('365Bench', 'm365-bench')
+        row['State'] = {'Status': 'running', 'Running': True}
+        with self.assertRaisesRegex(ValueError, 'No stopped'):
+            components.recover_bench('365Bench')
+        row['State'] = {'Status': 'exited', 'Running': False}
+        self.inspect.return_value.stdout = 'sha256:' + 'e' * 64
+        with self.assertRaisesRegex(ValueError, 'no longer points'):
+            components.recover_bench('365Bench')
+        pin.write_text('{"services": {}}')
+        with self.assertRaisesRegex(ValueError, 'saved migration state'):
+            components.recover_bench('365Bench')
+        self.apply.assert_not_called()
+        self.assertFalse((self.root / '.local').exists())
+
+
 class TuiAndWindowsTests(unittest.TestCase):
     def test_refresh_preserves_pending_selection(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -89,8 +89,12 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
         original = run(runtime + ['create', '--name', 'fixture-original-' + container, 'busybox:1.37.0',
                                  'sh', '-c', 'printf preserved >/snapshot-marker'])
         run(runtime + ['start', '--attach', original])
+        assert inspect(original)['State']['Status'] == 'exited'
         tag = f'localhost/openbenches-local-state/{container}:before-path-change-{original[:12]}'
-        snapshot = run(runtime + ['commit', '--no-pause', original, tag])
+        # The fixture is already stopped; avoid pause flags that differ across CLIs.
+        commit = subprocess.run(runtime + ['commit', original, tag], capture_output=True, text=True, timeout=60)
+        assert commit.returncode == 0, commit.stderr
+        snapshot = commit.stdout.strip()
         files = [checkout / 'docker-compose.yml',
                  saved / f'docker-compose.openbenches.{container}.{original[:12]}.yml',
                  saved / f'docker-compose.openbenches-state.{container}.{original[:12]}.json']

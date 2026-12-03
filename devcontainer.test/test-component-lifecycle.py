@@ -79,8 +79,13 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
         output = run(['python3', 'scripts/setup-components.py', 'bench-statuses'], cwd=repo, env=env)
         return dict(line.split('\t', 1) for line in output.splitlines())
 
+    def docker_timestamp():
+        seconds, nanos = divmod(time.time_ns(), 10**9)
+        return f'{seconds}.{nanos:09d}'
+
     candidates = {}
     sentinel = inspect('py-bench')
+    started = docker_timestamp()
     for name, container in benches.items():
         checkout = repo / 'sysBenches' / name / 'devcontainer.example'
         checkout.mkdir(parents=True)
@@ -132,7 +137,15 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
                             cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode != 0 and inspect('cloud-bench') == foreign
     assert inspect('fixture-retained-cloud-bench')['Id'] == cloud['Id']
-    assert inspect('py-bench') == sentinel, 'Unrelated running bench changed'
+    current = inspect('py-bench')
+    for key in ('Id', 'Name', 'Image', 'Config', 'HostConfig', 'Mounts', 'RestartCount'):
+        assert current[key] == sentinel[key], f'Unrelated running bench changed its {key}'
+    for key in ('Status', 'Running', 'Paused', 'Restarting', 'Pid', 'StartedAt', 'FinishedAt'):
+        assert current['State'][key] == sentinel['State'][key], f'Unrelated running bench changed its {key}'
+    events = run(runtime + ['events', '--since', started, '--until', docker_timestamp(),
+                           '--filter', 'type=container', '--filter', f'container={sentinel["Id"]}',
+                           '--format', '{{.Action}}'])
+    assert not events, f'Unrelated running bench had Docker container events: {events}'
     print('PASS foreign same-name container refused; retained snapshot and unrelated running bench preserved', flush=True)
 
 

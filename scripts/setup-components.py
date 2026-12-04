@@ -3,13 +3,16 @@
 import argparse
 import getpass
 import functools
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 
 from setup_prompts import cancellation_signals
 
@@ -297,12 +300,141 @@ def bench_resources(name, inventory):
     return images & refs, selected
 
 
+SNAPSHOT_BENCHES = {'cloudBench': 'cloud-bench', '365Bench': 'm365-bench'}
+SNAPSHOT_PREFIX = 'localhost/openbenches-local-state/'
+MAX_RECOVERY_BYTES = 4096
+
+
+def snapshot_candidate(name, rows):
+    repo = SNAPSHOT_BENCHES.get(name)
+    if repo:
+        return next((row for row in rows if row.get('Name') == '/' + repo and
+                     row.get('Config', {}).get('Image', '').startswith(SNAPSHOT_PREFIX)), None)
+    return None
+
+
+def migration_pin(path):
+    # The saved Compose override may be outside the Tools mounts. Read only
+    # the bounded, canonical regular file through the existing native broker.
+    if native_resolve(path) != path:
+        raise ValueError('Snapshot state file must not be a symlink')
+    if host and host.active():
+        if read_command(['test', '-f', str(path)], timeout=5).returncode:
+            raise ValueError('Snapshot state file is unavailable')
+        result = read_command(['head', '-c', str(MAX_RECOVERY_BYTES + 1), '--', str(path)], timeout=5)
+        if result.returncode:
+            raise ValueError('Snapshot state file is unreadable')
+        data = result.stdout.encode()
+    else:
+        if not path.is_file():
+            raise ValueError('Snapshot state file is unavailable')
+        with path.open('rb') as handle:
+            data = handle.read(MAX_RECOVERY_BYTES + 1)
+    if len(data) > MAX_RECOVERY_BYTES:
+        raise ValueError('Snapshot state file is too large')
+    return json.loads(data)
+
+
+def regular_workstation_file(path):
+    if host and host.active():
+        return read_command(['test', '-f', str(path)], timeout=5).returncode == 0
+    return path.is_file()
+
+
+def snapshot_evidence(name, row, env):
+    directory, repo, _ = bench_identity(name)
+    ref = row['Config']['Image']
+    suffix = re.fullmatch(rf'{re.escape(SNAPSHOT_PREFIX + repo)}:before-path-change-([a-f0-9]{{12}})', ref)
+    labels = row['Config'].get('Labels') or {}
+    label = 'com.docker.compose.'
+    if not suffix or labels.get(label + 'project') != 'sys-benches' or labels.get(label + 'service') != repo:
+        raise ValueError('Snapshot does not belong to the expected Compose service')
+    working = Path(labels.get(label + 'project.working_dir') or '.')
+    files = [Path(item) for item in (labels.get(label + 'project.config_files') or '').split(',')]
+    if (not working.is_absolute() or native_resolve(working) != working
+            or not working.is_relative_to(directory) or len(files) != 3
+            or files[0].parent != working or files[0].suffix not in ('.yml', '.yaml')
+            or not all(file.is_absolute() for file in files)):
+        raise ValueError('Snapshot does not match this bench checkout')
+    base, migration, pin = files
+    origin = suffix[1]
+    if (migration.name != f'docker-compose.openbenches.{repo}.{origin}.yml'
+            or pin != migration.with_name(f'docker-compose.openbenches-state.{repo}.{origin}.json')
+            or native_resolve(base) != base or native_resolve(migration) != migration
+            or migration_pin(pin) != {'services': {repo: {'image': ref}}}):
+        raise ValueError('Snapshot does not match the saved migration state')
+    if not all(regular_workstation_file(file) for file in (base, migration)):
+        raise ValueError('Snapshot Compose files are unavailable')
+    image_id = row.get('Image', '')
+    container_id = row.get('Id', '')
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', image_id) or not re.fullmatch(r'[a-f0-9]{64}', container_id):
+        raise ValueError('Snapshot image or container identity is invalid')
+    inspected = read_command(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], env=env)
+    if inspected.returncode or inspected.stdout.strip() != image_id:
+        raise ValueError('Snapshot image tag no longer points to the container image')
+    return {'schemaVersion': 1, 'bench': name, 'checkout': str(directory), 'containerId': container_id,
+            'imageId': image_id, 'snapshot': ref, 'stateFile': str(pin)}
+
+
+def stopped_snapshot(row):
+    state = row.get('State', {})
+    restart = row.get('HostConfig', {}).get('RestartPolicy', {}).get('Name')
+    return (state.get('Status') in ('created', 'exited') and state.get('Running') is False
+            and restart == 'no')
+
+
+def recovery_record(evidence):
+    directory = Path.home() / '.local/state/workbenches/bench-recovery'
+    checkout = hashlib.sha256(evidence['checkout'].encode()).hexdigest()[:16]
+    return directory / f"{evidence['bench']}.{checkout}.json"
+
+
+def recovery_record_matches(path, evidence):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+            info = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_size > MAX_RECOVERY_BYTES):
+                return False
+            return json.loads(handle.read(MAX_RECOVERY_BYTES + 1)) == evidence
+    except (OSError, ValueError):
+        return False
+
+
+def recover_bench(name):
+    """Record verified ownership only; never grant normal lifecycle actions."""
+    env = local_docker_environment()
+    _, rows = docker_inventory(env)
+    row = snapshot_candidate(name, rows)
+    if not row or not stopped_snapshot(row):
+        raise ValueError('No stopped migration snapshot can be recovered; nothing changed')
+    evidence = snapshot_evidence(name, row, env)
+    record = recovery_record(evidence)
+    if recovery_record_matches(record, evidence):
+        return
+    record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = record.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('Snapshot recovery requires a private state directory')
+    # Publish one private, atomic record; the installed container stays intact.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=record.parent, prefix='.recovery-', delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(json.dumps(evidence, sort_keys=True).encode() + b'\n')
+        temporary.replace(record)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def bench_statuses(include_legacy_rust=False):
     names = list(json.loads((ROOT / 'config/bench-config.json').read_text())['benches'])
     if include_legacy_rust and 'rustBench' not in names:
         names.append('rustBench')
     try:
-        inventory = docker_inventory()
+        env = local_docker_environment()
+        inventory = docker_inventory(env)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         for name in names:
             print(name + '\tneeds docker')
@@ -315,6 +447,16 @@ def bench_statuses(include_legacy_rust=False):
             state = 'installed' if containers or repo + ':' + user in images else ('image only' if images else 'needs setup')
         except ValueError:
             state = 'needs check'
+            row = snapshot_candidate(name, inventory[1])
+            if row:
+                try:
+                    evidence = snapshot_evidence(name, row, env)
+                    if recovery_record_matches(recovery_record(evidence), evidence):
+                        state = 'snapshot preserved'
+                    else:
+                        state = 'snapshot recoverable' if stopped_snapshot(row) else 'snapshot protected'
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    state = 'snapshot unverified'
         print(name + '\t' + state)
 
 
@@ -364,7 +506,7 @@ def tool_statuses():
 def main():
     cancellation_signals()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('tool-status', 'tool-statuses', 'bench-statuses', 'uninstall'))
+    parser.add_argument('action', choices=('tool-status', 'tool-statuses', 'bench-statuses', 'recover-bench', 'uninstall'))
     parser.add_argument('component', nargs='?')
     parser.add_argument('--include-legacy-rust', action='store_true')
     args = parser.parse_args()
@@ -376,6 +518,9 @@ def main():
         bench_statuses(args.include_legacy_rust)
     elif args.action == 'tool-status':
         print('installed' if tool_installed(args.component) else 'not installed')
+    elif args.action == 'recover-bench':
+        recover_bench(args.component)
+        print('Snapshot preserved. Container, mounts, volumes, and rollback image were not changed.')
     elif args.component.startswith('bench_'):
         uninstall_bench(args.component[6:])
     else:

@@ -18,12 +18,12 @@ def run(argv, **kwargs):
     return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=60, **kwargs).stdout.strip()
 
 
-def setup_tui(repo, keys, env, expected_status=0):
+def setup_tui(repo, keys, env, expected_status=0, quit_after=None):
     master, slave = pty.openpty()
     process = subprocess.Popen(['bash', str(repo / 'setup.sh')], cwd=repo, env=env,
                                stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
-    output = b''; submitted = False; terminal_closed = False
+    output = b''; submitted = False; terminal_closed = False; recovery_seen = False
     deadline = time.monotonic() + 90
     try:
         while time.monotonic() < deadline:
@@ -40,6 +40,9 @@ def setup_tui(repo, keys, env, expected_status=0):
                 text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output)
                 if b'Navigation:' in text and re.search(rb'REQUIREMENTS \xc2\xb7 (\d+)/\1 ready', text) and not submitted:
                     os.write(master, keys); submitted = True
+                if submitted and quit_after and quit_after in text and not recovery_seen:
+                    recovery_seen = True
+                    os.write(master, b'Q')
             if process.poll() is not None and not ready: break
         # PTY EOF can arrive before the kernel reports the child exit. Reap it
         # before deciding that setup hung; keep the bounded wait for real hangs.
@@ -51,10 +54,108 @@ def setup_tui(repo, keys, env, expected_status=0):
             raise AssertionError('Setup did not finish: ' + output.decode(errors='replace')[-2500:])
         assert process.wait() == expected_status, output.decode(errors='replace')[-3500:]
         assert submitted
+        assert quit_after is None or recovery_seen
         return output.decode(errors='replace')
     finally:
         if process.poll() is None: process.kill(); process.wait()
         os.close(master)
+
+
+def verify_snapshot_recovery(repo, env, directory, projects, volume):
+    # Runs only after main has asserted an isolated Docker engine. Retain a
+    # running fixture from the ordinary lifecycle case as a non-target sentinel.
+    benches = {'365Bench': 'm365-bench', 'cloudBench': 'cloud-bench'}
+    (repo / 'config/bench-config.json').write_text(json.dumps({'benches': {
+        name: {'path': 'sysBenches/' + name, 'url': f'https://github.com/opensoft/{name}.git'} for name in benches
+    }}))
+    saved = directory / 'migration-state'
+    saved.mkdir()
+    runtime = ['docker', '--host', 'unix:///var/run/docker.sock']
+
+    def inspect(name):
+        return json.loads(run(runtime + ['container', 'inspect', name]))[0]
+
+    def status():
+        output = run(['python3', 'scripts/setup-components.py', 'bench-statuses'], cwd=repo, env=env)
+        return dict(line.split('\t', 1) for line in output.splitlines())
+
+    def docker_timestamp():
+        seconds, nanos = divmod(time.time_ns(), 10**9)
+        return f'{seconds}.{nanos:09d}'
+
+    def verify_preserved(container, before, since):
+        after = inspect(container)
+        for key in ('Id', 'Name', 'Image', 'Config', 'HostConfig', 'RestartCount'):
+            assert after[key] == before[key], f'{container} changed its {key}'
+        # Docker can enumerate the same mount points in a different order.
+        mounts = lambda row: sorted(row['Mounts'], key=lambda item: item['Destination'])
+        assert mounts(after) == mounts(before), f'{container} changed bind or volume mounts'
+        assert after['NetworkSettings']['Networks'] == before['NetworkSettings']['Networks']
+        for key in ('Status', 'Running', 'Paused', 'Restarting', 'Pid', 'StartedAt', 'FinishedAt'):
+            assert after['State'][key] == before['State'][key], f'{container} changed its {key}'
+        events = run(runtime + ['events', '--since', since, '--until', docker_timestamp(),
+                               '--filter', 'type=container', '--filter', f'container={before["Id"]}',
+                               '--format', '{{.Action}}'])
+        assert not events, f'{container} had Docker container events: {events}'
+
+    candidates = {}
+    sentinel = inspect('py-bench')
+    started = docker_timestamp()
+    for name, container in benches.items():
+        checkout = repo / 'sysBenches' / name / 'devcontainer.example'
+        checkout.mkdir(parents=True)
+        run(['git', 'init', '-q', str(checkout.parent)])
+        run(['git', '-C', str(checkout.parent), 'remote', 'add', 'origin', f'https://github.com/opensoft/{name}.git'])
+        original = run(runtime + ['create', '--name', 'fixture-original-' + container, 'busybox:1.37.0',
+                                 'sh', '-c', 'printf preserved >/snapshot-marker'])
+        run(runtime + ['start', '--attach', original])
+        assert inspect(original)['State']['Status'] == 'exited'
+        tag = f'localhost/openbenches-local-state/{container}:before-path-change-{original[:12]}'
+        # The fixture is already stopped; avoid pause flags that differ across CLIs.
+        commit = subprocess.run(runtime + ['commit', original, tag], capture_output=True, text=True, timeout=60)
+        assert commit.returncode == 0, commit.stderr
+        snapshot = commit.stdout.strip()
+        files = [checkout / 'docker-compose.yml',
+                 saved / f'docker-compose.openbenches.{container}.{original[:12]}.yml',
+                 saved / f'docker-compose.openbenches-state.{container}.{original[:12]}.json']
+        for path in files[:2]:
+            path.write_text(f'services:\n  {container}:\n    image: busybox:1.37.0\n')
+        files[2].write_text(json.dumps({'services': {container: {'image': tag}}}))
+        labels = {'project': 'sys-benches', 'service': container, 'project.working_dir': str(checkout),
+                  'project.config_files': ','.join(map(str, files))}
+        label_args = [arg for key, value in labels.items() for arg in ('--label', f'com.docker.compose.{key}={value}')]
+        run(runtime + ['create', '--name', container, '--restart', 'no', *label_args,
+                       '--mount', f'type=bind,src={projects},dst=/workspace/projects',
+                       '--mount', f'type=volume,src={volume},dst=/data', tag, 'true'])
+        record = inspect(container)
+        assert record['State']['Status'] == 'created' and record['Image'] == snapshot, record['State']
+        candidates[container] = (tag, snapshot, record, files[2], docker_timestamp())
+
+    assert status() == {name: 'snapshot recoverable' for name in benches}
+    for index, (name, container) in enumerate(benches.items()):
+        tag, snapshot, before, pin, since = candidates[container]
+        output = setup_tui(repo, b'\x1b[B' * index + b' ', env, expected_status=130,
+                           quit_after=b'Recovered (preserved)')
+        assert 'Space: Recover existing bench' in output
+        verify_preserved(container, before, since)
+        assert run(runtime + ['image', 'inspect', '--format', '{{.Id}}', tag]) == snapshot
+        assert json.loads(pin.read_text()) == {'services': {container: {'image': tag}}}
+        assert status()[name] == 'snapshot preserved'
+        print(f'PASS stopped {container} recovery through setup: container, mounts, and rollback unchanged', flush=True)
+
+    tag, _, cloud, _, _ = candidates['cloud-bench']
+    run(runtime + ['rename', cloud['Id'], 'fixture-retained-cloud-bench'])
+    run(runtime + ['create', '--name', 'cloud-bench', '--restart', 'no', tag, 'true'])
+    foreign = inspect('cloud-bench')
+    foreign_since = docker_timestamp()
+    assert status()['cloudBench'] == 'snapshot unverified'
+    result = subprocess.run(['python3', 'scripts/setup-components.py', 'recover-bench', 'cloudBench'],
+                            cwd=repo, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0
+    verify_preserved('cloud-bench', foreign, foreign_since)
+    assert inspect('fixture-retained-cloud-bench')['Id'] == cloud['Id']
+    verify_preserved('py-bench', sentinel, started)
+    print('PASS foreign same-name container refused; retained snapshot and unrelated running bench preserved', flush=True)
 
 
 def main():
@@ -136,6 +237,7 @@ def main():
         assert statuses() == 'installed:installed'
         assert note.is_file() and project.is_file() and credential.is_file()
         print('PASS live setup.sh uninstall/reinstall detection: running bench + npm CLI; source, projects, credentials, shared bases and volume preserved', flush=True)
+        verify_snapshot_recovery(repo, env, directory, projects, volume)
 
 
 if __name__ == '__main__':

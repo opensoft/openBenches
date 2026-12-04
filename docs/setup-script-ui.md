@@ -86,6 +86,16 @@ Launches a full-screen interactive text user interface with:
 - **On-screen legend**: ✓ ready, ⚠ needs attention, ✗ not ready, … checking, · optional, and ▶ focus. The Requirements view uses ! for attention and › for focus.
 - **Organized blocks**: AI Credentials, AI Assistants, Spec Tools, Benches
 
+**Recover an existing bench.** If a stopped cloudBench or 365Bench uses a
+verified local path-migration snapshot, setup shows **Recovery available**.
+Focus the row and press **Space**. Setup records the verified container and
+snapshot image in private workstation state; it does not start, recreate,
+rename, remove, or retag anything. Its mounts, volumes and original rollback
+image remain intact. On refresh the row says **Recovered (preserved)**.
+Recovery does not enable ordinary setup update or removal for a retained
+snapshot. A running or unverified container is preserved without offering the
+recovery action, and a foreign container with the same name is not adopted.
+
 **Keyboard Controls**:
 - `↑/↓` - Move selection up/down
 - `Tab` - Jump to next block

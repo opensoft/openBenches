@@ -10,6 +10,9 @@ declare -A host_tool_status
 initialize_loading_statuses() {
     local key
     for key in "${!component_description[@]}"; do component_status[$key]=loading; done
+    for key in "${!requirement_detail[@]}"; do
+        [[ "$key" != bench_* ]] || unset 'requirement_detail[$key]'
+    done
     for key in "${requirement_items[@]}"; do requirement_detail[$key]='Checking workstation readiness…'; done
 }
 
@@ -56,7 +59,8 @@ status_collect_inventory() {
     refresh_bench_inventory
     for name in "${bench_items[@]}"; do
         key="bench_$name"
-        status_publish "$key" "$(check_component_status "$key")"
+        IFS=$'\t' read -r state detail < <(check_component_status "$key" --detail)
+        status_publish "$key" "$state" "$detail"
     done
     refresh_host_tool_inventory
     # Windows desktop checks need the native PowerShell probes.
@@ -178,7 +182,7 @@ poll_status_loader() {
             component_status[$key]=$state
             status_ui_dirty=true
         fi
-        if [[ -n "$detail" && "${requirement_detail[$key]:-}" != "$detail" ]]; then
+        if [[ ( -n "$detail" || "$key" == bench_* ) && "${requirement_detail[$key]:-}" != "$detail" ]]; then
             requirement_detail[$key]=$detail
             status_ui_dirty=true
         fi

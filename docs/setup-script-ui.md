@@ -83,7 +83,7 @@ Choose what you want to do - no need to run through everything every time!
 Launches a full-screen interactive text user interface with:
 - **Visual navigation** with arrow keys and Tab
 - **Multi-select** with spacebar
-- **Real-time status** indicators (✓ installed, ✗ not installed)
+- **On-screen legend**: ✓ ready, ⚠ needs attention, ✗ not ready, … checking, · optional, and ▶ focus. The Requirements view uses ! for attention and › for focus.
 - **Organized blocks**: AI Credentials, AI Assistants, Spec Tools, Benches
 
 **Keyboard Controls**:
@@ -96,6 +96,8 @@ Launches a full-screen interactive text user interface with:
 **Features**:
 - Select multiple components from different categories
 - Visual feedback with highlighted current block
+- Brackets describe pending changes, not installed state: `[ ]` no change, `[✓]` change selected, and `[X]` removal selected.
+- A warning does not always block selection. If the focused row says `needs check`, setup explains why it blocked selection. Resolve the issue before pressing **R** to refresh.
 - See installation status while selecting
 - Counter shows number of selected items
 - Process all selections with one Enter

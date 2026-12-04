@@ -15,6 +15,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AsyncSetupTests(unittest.TestCase):
+    def test_cold_bench_build_has_time_but_still_enforces_a_deadline(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            command = f'''source "{ROOT.as_posix()}/scripts/interactive-setup.sh"
+log() {{ printf '%s\\n' "$*" >> "$LOG_FILE"; }}
+kill() {{
+    case "$1" in
+        -0) [[ "$terminated" == false && "$SECONDS" -lt "$finishes" ]] ;;
+        -9) terminated=true ;;
+        *) return 40 ;;
+    esac
+}}
+wait() {{ reaped=true; }}
+sleep() {{ SECONDS=$((SECONDS + 100)); }}
+[[ "$BENCH_BUILD_TIMEOUT_SECONDS" == 3000 ]] || exit 10
+LOG_FILE="$1"
+SECONDS=0; finishes=1500; terminated=false; reaped=false
+show_spinner 42 "Setting up pyBench" "$BENCH_BUILD_TIMEOUT_SECONDS" build || exit 11
+[[ "$terminated" == false && "$reaped" == true ]] || exit 12
+SECONDS=0; finishes=10000; terminated=false; reaped=false
+show_spinner 42 "Setting up pyBench" "$BENCH_BUILD_TIMEOUT_SECONDS" build
+[[ "$?" == 124 && "$terminated" == true && "$reaped" == true ]] || exit 13
+'''
+            log = Path(temporary) / 'setup.log'
+            result = subprocess.run(
+                ['bash', '-c', command, 'bench-deadline', log.as_posix()],
+                capture_output=True, encoding='utf-8', timeout=8)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            message = 'Setup operation timed out after 3000s: Setting up pyBench'
+            self.assertIn(message, result.stdout)
+            self.assertEqual(log.read_text().strip(), message)
+
     def test_tui_paints_before_a_slow_docker_probe_and_q_cleans_it_up(self):
         with tempfile.TemporaryDirectory(prefix='workbenches-startup-test-') as temporary:
             home = Path(temporary); binary = home / 'bin'; binary.mkdir()

@@ -13,6 +13,8 @@
   dedicated key for Docker transport only. The key grants control of the
   selected Docker engine; regular setup does not enable this transport.
 - Setup includes a symbol legend and explains why a row cannot be selected.
+- Bench setup allows up to 50 minutes for a cold build and launch check. Setup
+  reports its own build deadline separately from a network timeout.
 - For recognized stopped cloudBench and 365Bench migration snapshots, setup can
   verify ownership and record recovery without starting or replacing the
   container, changing mounts or volumes, or deleting the rollback image.

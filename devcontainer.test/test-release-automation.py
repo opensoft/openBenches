@@ -32,6 +32,26 @@ native_controller = module('native_controller', 'qa/release/run-native-arch.py')
 image_source = module('image_source', 'scripts/release-qa-image-source.py')
 
 
+class BuildDiagnosticTests(unittest.TestCase):
+    def test_setup_deadline_is_not_a_network_timeout(self):
+        messages = (
+            (b'\r\x1b[31mOperation timed out after 1200s\x1b[0m\n', 1200),
+            (b'Setup operation timed out after 3000s: Setting up PRIVATE_BENCH\n', 3000),
+        )
+        for raw, seconds in messages:
+            with self.subTest(seconds=seconds):
+                self.assertEqual(rv.build_failure_hints(raw),
+                                 dict(hints=['setup_deadline_exceeded'], setupDeadlineSeconds=seconds))
+                both = rv.build_failure_hints(raw + b'fetch failed: ETIMEDOUT\n')
+                self.assertEqual(set(both['hints']), {'setup_deadline_exceeded', 'network_timeout'})
+
+    def test_network_timeouts_keep_their_own_hint(self):
+        for raw in (b'Connection timed out', b'fetch failed: ETIMEDOUT',
+                    b'curl: (28) Operation timed out after 60000 milliseconds', b'TLS handshake timeout'):
+            with self.subTest(raw=raw):
+                self.assertEqual(rv.build_failure_hints(raw), {'hints': ['network_timeout']})
+
+
 class ReleaseAutomationTests(unittest.TestCase):
     def test_native_capacity_refusal_preserves_host_and_does_not_create_job(self):
         golden = Path(self.temp.name) / 'golden'; golden.mkdir()

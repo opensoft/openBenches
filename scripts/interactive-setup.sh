@@ -172,6 +172,10 @@ setup_status_label() {
     esac
 }
 
+# A fresh bench can build its image chain before its launch check. Keep this
+# below the workstation acceptance test's one-hour budget for the apply step.
+readonly BENCH_BUILD_TIMEOUT_SECONDS=3000
+
 # Spinner for long operations
 show_spinner() {
     local pid=$1
@@ -179,28 +183,28 @@ show_spinner() {
     local timeout=${3:-300}  # Default 5 minute timeout
     local spinner="⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     local i=0
-    local elapsed=0
+    local started=$SECONDS elapsed timeout_message
     if [[ "${4:-}" == build ]]; then
         printf "  Build log: %s\n  Follow live: tail -f %q\n" "$LOG_FILE" "$LOG_FILE"
     fi
 
-    while kill -0 $pid 2>/dev/null; do
-        i=$(( (i+1) % 10 ))
-        printf "\r  ${YELLOW}${spinner:$i:1}${NC} ${message} ($((elapsed / 10))s elapsed)"
-        sleep 0.1
-        elapsed=$((elapsed + 1))
-
-        # Timeout check (elapsed is in deciseconds)
-        if [ $elapsed -ge $((timeout * 10)) ]; then
-            printf "\r"
-            echo -e "  ${RED}✗ Operation timed out after ${timeout}s${NC}"
-            kill -9 $pid 2>/dev/null
-            return 1
+    while kill -0 "$pid" 2>/dev/null; do
+        elapsed=$((SECONDS - started))
+        if (( elapsed >= timeout )); then
+            timeout_message="Setup operation timed out after ${timeout}s: $message"
+            kill -9 "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            log "$timeout_message"
+            printf '\r  %b✗ %s%b\n' "$RED" "$timeout_message" "$NC"
+            return 124
         fi
+        i=$(( (i+1) % 10 ))
+        printf '\r  %b%s%b %s (%ss elapsed)' "$YELLOW" "${spinner:$i:1}" "$NC" "$message" "$elapsed"
+        sleep 0.1
     done
 
     # Wait for process to fully complete and get exit status
-    wait $pid 2>/dev/null
+    wait "$pid" 2>/dev/null
     local exit_status=$?
     printf "\r"
     return $exit_status
@@ -2042,7 +2046,7 @@ process_selections() {
                             echo $? > /tmp/setup_status_$$
                         ) &
                         local setup_pid=$!
-                        show_spinner $setup_pid "Setting up $bench" 1200 build
+                        show_spinner $setup_pid "Setting up $bench" "$BENCH_BUILD_TIMEOUT_SECONDS" build
 
                         local setup_status=$(cat /tmp/setup_status_$$ 2>/dev/null || echo "1")
                         rm -f /tmp/setup_status_$$
@@ -2075,7 +2079,7 @@ process_selections() {
                                 echo $? > /tmp/setup_status_$$
                             ) &
                             local build_pid=$!
-                            show_spinner $build_pid "Building $bench image" 1200
+                            show_spinner $build_pid "Building $bench image" "$BENCH_BUILD_TIMEOUT_SECONDS" build
 
                             local build_status=$(cat /tmp/setup_status_$$ 2>/dev/null || echo "1")
                             rm -f /tmp/setup_status_$$
@@ -2244,7 +2248,7 @@ process_selections() {
                                     echo $? > /tmp/setup_status_$$
                                 ) &
                                 local setup_pid=$!
-                                show_spinner $setup_pid "Setting up $bench" 1200 build
+                                show_spinner $setup_pid "Setting up $bench" "$BENCH_BUILD_TIMEOUT_SECONDS" build
 
                                 local setup_status=$(cat /tmp/setup_status_$$ 2>/dev/null || echo "1")
                                 rm -f /tmp/setup_status_$$
@@ -2277,7 +2281,7 @@ process_selections() {
                                         echo $? > /tmp/setup_status_$$
                                     ) &
                                     local build_pid=$!
-                                    show_spinner $build_pid "Building $bench image" 1200
+                                    show_spinner $build_pid "Building $bench image" "$BENCH_BUILD_TIMEOUT_SECONDS" build
 
                                     local build_status=$(cat /tmp/setup_status_$$ 2>/dev/null || echo "1")
                                     rm -f /tmp/setup_status_$$

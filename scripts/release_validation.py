@@ -245,13 +245,14 @@ def native_failure_location(raw):
 
 def build_failure_hints(raw):
     """Known error categories only; arbitrary log text never leaves the worker."""
+    raw = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', raw)
     patterns = {
         'image_layer_depth': rb'max depth exceeded|too many layers|layer limit',
         'disk_full': rb'no space left on device|disk quota exceeded|\bENOSPC\b',
         'out_of_memory': rb'out of memory|OOMKilled|exit code: 137',
         'illegal_instruction': rb'illegal instruction',
         'dns_failure': rb'could not resolve host|temporary failure in name resolution|\bENOTFOUND\b|\bEAI_AGAIN\b',
-        'network_timeout': rb'connection timed out|\bETIMEDOUT\b|operation timed out',
+        'network_timeout': rb'connection timed out|\bETIMEDOUT\b|curl: \(28\)|TLS handshake timeout',
         'tls_failure': rb'certificate verify failed|SSL certificate problem',
         'permission_denied': rb'permission denied|\bEACCES\b',
         'missing_executable': rb'command not found|executable file not found',
@@ -267,7 +268,14 @@ def build_failure_hints(raw):
         'bench_setup_failure': rb'Failed to (?:setup|install)|bench setup failed',
     }
     hints = [name for name, pattern in patterns.items() if re.search(pattern, raw, re.I)]
+    # The TUI deadline can interrupt a busy but healthy installer. Recognize
+    # both the old and new messages without interpreting curl's millisecond
+    # timeout as a local setup deadline.
+    deadlines = re.findall(rb'\b(?:Setup )?Operation timed out after ([0-9]{1,6})s\b', raw, re.I)
+    if deadlines:
+        hints.append('setup_deadline_exceeded')
     result = {'hints': hints} if hints else {}
+    if deadlines: result['setupDeadlineSeconds'] = int(deadlines[-1])
     codes = re.findall(rb'curl: \(22\)[^\n]*?([45][0-9]{2})\b', raw)
     if codes: result['httpStatus'] = int(codes[-1])
     exits = re.findall(rb'did not complete successfully: exit code: ([0-9]{1,3})', raw)

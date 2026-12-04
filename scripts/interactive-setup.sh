@@ -742,7 +742,7 @@ check_component_status() {
             ;;
         bench_*)
             # Check if bench directory exists, has correct git remote, and is set up
-            local bench_name="${component#bench_}"
+            local bench_name="${component#bench_}" state detail=''
             local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
             local config_file="$script_dir/../config/bench-config.json"
 
@@ -773,24 +773,37 @@ check_component_status() {
                                [ -f "$full_path/setup.sh" ] || \
                                [ -f "$full_path/build-layer.sh" ] || \
                                [ -f "$full_path/scripts/build-layer.sh" ]; then
-                                bench_installation_status "$bench_name"
+                                state="$(bench_installation_status "$bench_name")"
                             else
-                                echo "needs setup"
+                                state='needs setup'
                             fi
                         else
-                            echo "needs check"  # Different checkout: never execute its setup script.
+                            state='needs check'  # Different checkout: never execute its setup script.
+                            detail='Git origin does not match the expected bench repository.'
                         fi
                     else
                         # No URL configured, just check if it's a git repo
-                        bench_installation_status "$bench_name"
+                        state="$(bench_installation_status "$bench_name")"
                     fi
                 else
-                    echo "not installed"  # Directory exists but not a git repo
+                    state='not installed'  # Directory exists but not a git repo
                 fi
             else
                 # Installed artifacts can remain after a checkout was removed.
-                local runtime="$(bench_installation_status "$bench_name")"
-                if [[ "$runtime" == 'needs setup' ]]; then echo 'not installed'; else echo "$runtime"; fi
+                state="$(bench_installation_status "$bench_name")"
+                [[ "$state" != 'needs setup' ]] || state='not installed'
+            fi
+            if [[ "${2:-}" == --detail ]]; then
+                if [[ "$state" == 'needs check' && -z "$detail" ]]; then
+                    if [[ -L "$full_path" || -L "${full_path%/*}" ]]; then
+                        detail='Linked bench paths are not supported. Use a separate checkout.'
+                    else
+                        detail='Could not verify the bench checkout or Docker inventory.'
+                    fi
+                fi
+                printf '%s\t%s\n' "$state" "$detail"
+            else
+                printf '%s\n' "$state"
             fi
             ;;
         *)
@@ -817,11 +830,17 @@ bench_installation_status() {
 refresh_component_statuses() {
     if [[ "$status_async_ui" == true ]]; then start_status_loader; return; fi
     refresh_host_tool_inventory
-    local item
+    local item state detail
     refresh_bench_inventory
     for item in "${!component_description[@]}"; do
         case "$item" in docker|wsl|setup_tools|workbenches_account) continue ;; esac
-        component_status[$item]="$(check_component_status "$item")"
+        if [[ "$item" == bench_* ]]; then
+            IFS=$'\t' read -r state detail < <(check_component_status "$item" --detail)
+            component_status[$item]=$state
+            requirement_detail[$item]=$detail
+        else
+            component_status[$item]="$(check_component_status "$item")"
+        fi
     done
     load_requirements
     host_tool_status=()
@@ -1145,6 +1164,30 @@ draw_ui() {
     setup_ui_painted=true
 }
 
+draw_setup_legend() {
+    local row label line
+    local -a entries
+    local -a status=('✓ Ready' '⚠ Needs attention' '✗ Not ready' '… Checking' '· Optional')
+    local -a changes=('[ ] No change' '[✓] Change selected' '[X] Remove selected' '▶ Focus')
+    if [[ "$CURRENT_SECTION" == 3 ]]; then
+        status=('✓ Ready' '! Needs attention' '… Checking' '› Focus')
+        changes=()
+    fi
+    for row in Status Plan; do
+        case "$row" in Status) entries=("${status[@]}") ;; Plan) entries=("${changes[@]}") ;; esac
+        (( ${#entries[@]} )) || continue
+        line="$row:"
+        for label in "${entries[@]}"; do
+            if (( ${#line} + ${#label} + 2 > setup_ui_width )); then
+                printf '%b%s%b\n' "$SILVER_MUTED" "$line" "$NC"
+                line='     '
+            fi
+            line+="  $label"
+        done
+        printf '%b%s%b\n' "$SILVER_MUTED" "$line" "$NC"
+    done
+}
+
 # Keep action hints together and show detail only for the focused component.
 draw_setup_footer() {
     if [[ "$CURRENT_SECTION" == 4 ]]; then
@@ -1152,7 +1195,7 @@ draw_setup_footer() {
         printf '← Requirements  G Back  Q Quit\n'
         return
     fi
-    local selected_item='' selected_count=0 item bench context action space_hint='Select'
+    local selected_item='' selected_count=0 item context action detail line space_hint='Select'
     case "$CURRENT_SECTION" in
         0) selected_item="bench_${bench_items[$current_selection]}" ;;
         1) selected_item="${ai_items[$current_selection]}" ;;
@@ -1176,6 +1219,19 @@ draw_setup_footer() {
     esac
     printf '\n%b%s%b\n' "$SILVER_EDGE" "$(setup_ui_rule "$setup_ui_width")" "$NC"
     printf '%b%s%b\n' "$SILVER" "$(setup_ui_pair "$context" "Changes selected: $selected_count" "$setup_ui_width")" "$NC"
+    if [[ "$CURRENT_SECTION" != 3 && "${component_status[$selected_item]}" == 'needs check' ]]; then
+        printf '%bSelection blocked. R refreshes.%b\n' "$YELLOW" "$NC"
+        detail="${requirement_detail[$selected_item]:-Check the setup log for the failed status check.}"
+        while [[ -n "$detail" ]]; do
+            line="${detail:0:$setup_ui_width}"
+            if (( ${#detail} > setup_ui_width )) && [[ "$line" == *' '* ]]; then line="${line% *}"; fi
+            printf '%b%s%b\n' "$SILVER_MUTED" "$line" "$NC"
+            detail="${detail:${#line}}"
+            detail="${detail# }"
+        done
+        space_hint='Blocked'
+    fi
+    draw_setup_legend
     if [[ "$CURRENT_SECTION" == 3 ]]; then
         case "$selected_item" in
             docker|wsl|setup_tools|vault)
@@ -1187,7 +1243,7 @@ draw_setup_footer() {
         draw_snapshot_hint "${component_status[$selected_item]}"
         printf '%bNavigation:%b ↑↓ Move  ←→ Section\n' "$SILVER_MUTED" "$NC"
     else
-        printf '%bNavigation:%b ↑↓ Move  ←→ Section  Space Select  D Remove\n' "$SILVER_MUTED" "$NC"
+        printf '%bNavigation:%b ↑↓ Move  ←→ Section  Space %s  D Remove\n' "$SILVER_MUTED" "$NC" "$space_hint"
         printf '%b            P Requirements  G Profiles%b\n' "$SILVER_MUTED" "$NC"
     fi
     if [[ "$CURRENT_SECTION" == 3 && "$selected_item" =~ ^(docker|wsl|setup_tools|vault)$ ]]; then

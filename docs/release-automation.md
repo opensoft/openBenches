@@ -77,6 +77,10 @@ MFA is not bypassed; an existing PAT is not a browser-login acceptance test.
 
 ### Temporary Arch exception for v1.6.2
 
+Use the [v1.6.2 release tracker (#344)](https://github.com/opensoft/openBenches/issues/344)
+for gate owners, evidence, blockers, and approvals. The tracker does not
+replace the manifest or authorize any release action.
+
 The release maintainer approved an Arch-only waiver on 2026-11-08 because native
 Arch QA capacity is unavailable and replacement capacity is not qualified.
 Exact stable VERSION `1.6.2` requires twelve hosted suites and four external

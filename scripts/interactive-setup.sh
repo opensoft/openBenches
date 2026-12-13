@@ -166,6 +166,8 @@ setup_status_label() {
         'snapshot recoverable') printf 'Recovery available' ;;
         'snapshot preserved') printf 'Recovered (preserved)' ;;
         'snapshot protected') printf 'Snapshot protected' ;;
+        'snapshot missing') printf 'Migration files missing' ;;
+        'snapshot verified') printf 'Verified (protected)' ;;
         'snapshot unverified') printf 'Snapshot not verified' ;;
         optional|'not configured') printf 'Not configured' ;;
         *) printf '%s' "$1" ;;
@@ -1266,7 +1268,13 @@ draw_snapshot_hint() {
             printf '%s\n' 'Existing bench and rollback preserved.' 'Update and removal are unavailable here.'
             ;;
         'snapshot protected')
-            printf '%s\n' 'Recovery requires a stopped snapshot' 'with automatic restart disabled.'
+            printf '%s\n' 'Space: Repair (save verification only)' 'No stop, update or removal.'
+            ;;
+        'snapshot missing')
+            printf '%s\n' 'Space: Repair from backup (.yml + .json)' '~/.local/state/openbenches/snapshot-import/'
+            ;;
+        'snapshot verified')
+            printf '%s\n' 'Snapshot records verified. No Docker changes.' 'Update and removal remain blocked.'
             ;;
         'snapshot unverified')
             printf '%s\n' 'Saved snapshot evidence did not match.' 'The existing container was left alone.'
@@ -1525,14 +1533,22 @@ handle_input() {
                 local status="${component_status[$key]}"
                 local is_installed=false
                 case "$status" in
-                    'snapshot recoverable')
+                    'snapshot recoverable'|'snapshot protected'|'snapshot missing')
                         [[ "$key" == bench_* && "$input_key" == ' ' ]] || return 0
+                        local operation=repair-bench
+                        [[ "$status" != 'snapshot recoverable' ]] || operation=recover-bench
                         if [[ "$status_checks_running" == true ]] || ! setup_required_ready; then
                             requirements_notice='Wait for workstation checks before recovery.'
-                        elif requirements_notice="$(python3 "$SCRIPT_DIR/setup-components.py" recover-bench "${key#bench_}")"; then
+                        elif requirements_notice="$(python3 "$SCRIPT_DIR/setup-components.py" "$operation" "${key#bench_}")"; then
                             component_checked[$key]=false
                             component_action[$key]=''
-                            refresh_component_statuses
+                            if [[ "$operation" == repair-bench ]]; then
+                                component_status[$key]='snapshot verified'
+                            else
+                                refresh_component_statuses
+                            fi
+                        elif [[ "$operation" == repair-bench ]]; then
+                            requirements_notice='Repair failed. Check the private backup pair and container identity.'
                         else
                             requirements_notice='Recovery could not verify or save the snapshot. No container was changed.'
                         fi

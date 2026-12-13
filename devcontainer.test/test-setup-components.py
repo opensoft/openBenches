@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -302,7 +303,7 @@ class SnapshotRecoveryTests(unittest.TestCase):
         migration = self.root / f'docker-compose.openbenches.{repo}.{suffix}.yml'
         pin = self.root / f'docker-compose.openbenches-state.{repo}.{suffix}.json'
         base.touch()
-        migration.touch()
+        migration.write_text(f"services:\n  {repo}:\n    image: original\n")
         pin.write_text(json.dumps({'services': {repo: {'image': tag}}}))
         row = {'Id': 'b' * 64, 'Name': '/' + repo, 'Image': self.image_id, 'Config': {'Image': tag, 'Labels': {
             'com.docker.compose.project': 'sys-benches', 'com.docker.compose.service': repo,
@@ -311,6 +312,7 @@ class SnapshotRecoveryTests(unittest.TestCase):
         }}, 'HostConfig': {'RestartPolicy': {'Name': 'no'}},
             'State': {'Status': 'created', 'Running': False}, 'Mounts': [{'Name': 'retained-data'}]}
         patch.object(components, 'docker_inventory', return_value=({tag}, [row])).start()
+        self.by_name = patch.object(components, 'inspect_snapshot', return_value=row).start()
         return row, pin
 
     def status(self):
@@ -338,6 +340,196 @@ class SnapshotRecoveryTests(unittest.TestCase):
                 row['Id'] = 'c' * 64
                 self.assertEqual(self.status(), 'snapshot recoverable', 'a replacement must not inherit the record')
         self.apply.assert_not_called()
+
+    def moved(self, name="cloudBench"):
+        if os.name != "posix":
+            self.skipTest("private imports require POSIX permissions")
+        repo = components.SNAPSHOT_BENCHES[name]
+        row, pin = self.fixture(name, repo)
+        row["State"] = {"Status": "running", "Running": True}
+        folder = self.root / ".local/state/openbenches/snapshot-import"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        yaml = next(self.root.glob(f"docker-compose.openbenches.{repo}.*.yml"))
+        yaml.write_text(f"services:\n  '{repo}':\n    environment:\n      - PRIVATE_TEST=redacted\n")
+        for path in (pin, yaml):
+            path.chmod(0o600)
+            path.rename(folder / path.name)
+        return row, pin, folder / pin.name, folder / yaml.name
+
+    def test_metadata_repair_survives_loss_of_import_without_docker_changes(self):
+        for name in components.SNAPSHOT_BENCHES:
+            with self.subTest(name=name):
+                row, _, pin, yaml = self.moved(name)
+                before = json.dumps(row)
+                self.assertEqual(self.status(), "snapshot missing")
+                components.repair_bench(name)
+                self.assertEqual(self.status(), "snapshot verified")
+                self.assertEqual(json.dumps(row), before)
+                receipt = next(components.snapshot_directory("snapshot-records").glob(f"{name}.*.json"))
+                self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn("PRIVATE_TEST", receipt.read_text())
+                inode = receipt.stat().st_ino
+                pin.unlink()
+                yaml.unlink()
+                components.repair_bench(name)
+                self.assertEqual(receipt.stat().st_ino, inode)
+                self.assertEqual(self.status(), "snapshot verified")
+                with self.assertRaisesRegex(ValueError, "No stopped"):
+                    components.recover_bench(name)
+                with self.assertRaisesRegex(ValueError, "another installation"):
+                    components.uninstall_bench(name)
+                row["Id"] = "d" * 64
+                self.assertEqual(self.status(), "snapshot missing")
+                with self.assertRaises(ValueError):
+                    components.repair_bench(name)
+        self.apply.assert_not_called()
+
+    def test_bad_pin_and_wrong_service_are_not_repaired(self):
+        row, original, pin, yaml = self.moved()
+        original.write_text("{}")
+        self.assertEqual(self.status(), "snapshot unverified")
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+        original.unlink()
+        yaml.write_text("services:\n  other:\n    image: other\n")
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+        yaml.write_text("services:\n  cloud-bench:\n    image: example\n")
+        pin.write_text("{}")
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+        self.assertEqual(self.status(), "snapshot missing")
+        row["Config"]["Labels"]["com.docker.compose.project"] = "other"
+        self.assertEqual(self.status(), "snapshot unverified")
+
+    def test_receipt_cannot_mask_conflicts_or_image_drift(self):
+        row, original, pin, _ = self.moved()
+        components.repair_bench("cloudBench")
+        original.write_text("{}")
+        self.assertEqual(self.status(), "snapshot unverified")
+        original.unlink()
+        self.inspect.return_value.stdout = "sha256:" + "d" * 64
+        self.assertEqual(self.status(), "snapshot unverified")
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+
+    def test_unsafe_import_is_refused(self):
+        _, original, pin, _ = self.moved()
+        pin.chmod(0o644)
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+        real = pin.rename(pin.with_suffix(".bak"))
+        real.chmod(0o600)
+        pin.symlink_to(real)
+        with self.assertRaises((ValueError, OSError)):
+            components.repair_bench("cloudBench")
+        self.assertEqual(self.status(), "snapshot missing")
+
+    def test_original_override_conflict_blocks_import_and_receipts(self):
+        _, pin, backup, yaml = self.moved()
+        original = self.root / yaml.name
+        original.write_text('services:\n  other:\n')
+        for with_pin in (False, True):
+            if with_pin:
+                pin.write_bytes(backup.read_bytes())
+            self.assertEqual(self.status(), 'snapshot unverified')
+            with self.assertRaisesRegex(ValueError, 'service'):
+                components.repair_bench('cloudBench')
+        original.unlink()
+        components.repair_bench('cloudBench')
+        original.write_text('services:\n  other:\n')
+        self.assertEqual(self.status(), 'snapshot unverified')
+
+    def test_nested_import_or_receipt_does_not_break_inventory(self):
+        _, _, pin, _ = self.moved()
+        nested = '[' * 1200 + ']' * 1200
+        good = pin.read_bytes()
+        pin.write_text(nested)
+        with self.assertRaisesRegex(ValueError, 'private backup'):
+            components.repair_bench('cloudBench')
+        pin.write_bytes(good)
+        components.repair_bench('cloudBench')
+        next(components.snapshot_directory('snapshot-records').glob('*.json')).write_text(nested)
+        self.assertEqual(self.status(), 'snapshot missing')
+
+    @unittest.skipUnless(os.name == 'posix', 'private receipt permissions are a POSIX contract')
+    def test_legacy_recovery_survives_loss_of_originals(self):
+        row, pin = self.fixture("365Bench", "m365-bench")
+        components.recover_bench("365Bench")
+        pin.unlink()
+        self.assertEqual(self.status(), "snapshot preserved")
+        row["Id"] = "e" * 64
+        self.assertEqual(self.status(), "snapshot missing")
+
+    @unittest.skipUnless(os.name == 'posix', 'private receipt permissions are a POSIX contract')
+    def test_running_original_can_be_recorded_but_not_adopted(self):
+        row, pin = self.fixture("365Bench", "m365-bench")
+        row["State"] = {"Status": "running", "Running": True}
+        self.assertEqual(self.status(), "snapshot protected")
+        components.repair_bench("365Bench")
+        pin.unlink()
+        self.assertEqual(self.status(), "snapshot verified")
+        self.apply.assert_not_called()
+
+    def test_repair_rereads_inventory_before_publishing(self):
+        row, _, _, _ = self.moved()
+        replacement = dict(row, Id="f" * 64)
+        components.docker_inventory.side_effect = AssertionError("unexpected global Docker inventory")
+        self.by_name.side_effect = [row, replacement]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            components.repair_bench("cloudBench")
+        self.assertFalse(components.snapshot_directory("snapshot-records").exists())
+
+    def test_only_the_named_container_is_inspected(self):
+        row = {'Name': '/cloud-bench', 'Config': {'Image': components.SNAPSHOT_PREFIX + 'fixture'}}
+        self.inspect.return_value.stdout = json.dumps([row])
+        self.assertEqual(components.inspect_snapshot('cloudBench', {}), row)
+        self.inspect.assert_called_once_with(['docker', 'container', 'inspect', 'cloud-bench'], env={})
+
+    def test_oversized_and_symlinked_imports_are_not_used(self):
+        _, _, pin, override = self.moved()
+        override.write_text("services:\n  cloud-bench:\n" + " " * 65536)
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+        override.write_text("services:\n  cloud-bench:\n    image: old\n")
+        directory = pin.parent
+        directory.symlink_to(directory.rename(directory.with_name("linked")))
+        with self.assertRaises(ValueError):
+            components.repair_bench("cloudBench")
+
+    def test_tools_broker_does_not_resolve_missing_migration_parent(self):
+        row, _, _, _ = self.moved()
+        labels = row["Config"]["Labels"]
+        key = "com.docker.compose.project.config_files"
+        base, *records = labels[key].split(",")
+        labels[key] = ",".join([base, *(str(self.root / "gone" / Path(p).name) for p in records)])
+        session = self.root / "session"
+        session.mkdir(mode=0o700)
+        spec = importlib.util.spec_from_file_location("broker", ROOT / "tools-container/workbenches_host.py")
+        broker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(broker)
+
+        def host_command(argv, **kwargs):
+            if argv[0] == "docker":
+                return self.inspect.return_value
+            return broker.run(argv, capture_output=True, text=True, **kwargs)
+
+        with patch.object(components, "host", broker), patch.dict(
+                os.environ, WORKBENCHES_HOST_RPC=str(session), WORKBENCHES_NATIVE_PATH=os.environ["PATH"]):
+            process = subprocess.Popen(["bash", ROOT / "scripts/lib/tools-host-broker.sh", session])
+            self.addCleanup(process.wait, timeout=5)
+            self.addCleanup(process.terminate)
+            for _ in range(200):
+                if (session / "alive").exists():
+                    break
+                time.sleep(0.01)
+            self.assertTrue((session / "alive").exists())
+            self.inspect.side_effect = host_command
+            self.assertEqual(self.status(), "snapshot missing")
+            components.repair_bench("cloudBench")
+            self.assertEqual(self.status(), "snapshot verified")
+            self.inspect.side_effect = OSError("Permission denied")
+            self.assertEqual(self.status(), "snapshot unverified")
 
     def test_foreign_container_copying_snapshot_tag_is_not_adopted(self):
         row, _ = self.fixture('cloudBench', 'cloud-bench')
@@ -389,7 +581,10 @@ printf '%s:%s:%s' "${{component_checked[codex_cli]}}" "${{component_action[codex
             command = f'''source "{ROOT}/scripts/interactive-setup.sh"
 init_components
 component_status[host_shell]=configured
-CURRENT_SECTION=2; current_selection=5
+CURRENT_SECTION=2
+for current_selection in "${{!tool_items[@]}}"; do
+    [[ "${{tool_items[$current_selection]}}" != host_shell ]] || break
+done
 handle_input; handle_input
 printf '%s:%s' "${{component_checked[host_shell]}}" "${{component_action[host_shell]}}"
 '''

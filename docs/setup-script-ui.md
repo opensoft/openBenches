@@ -93,8 +93,40 @@ snapshot image in private workstation state; it does not start, recreate,
 rename, remove, or retag anything. Its mounts, volumes and original rollback
 image remain intact. On refresh the row says **Recovered (preserved)**.
 Recovery does not enable ordinary setup update or removal for a retained
-snapshot. A running or unverified container is preserved without offering the
-recovery action, and a foreign container with the same name is not adopted.
+snapshot. A running container cannot use this stopped-only recovery action.
+
+**Repair migration records.** If the original storage was moved, **Migration
+files missing** means setup could identify the snapshot but cannot find its
+Compose override or image pin. It does not mean the container is down.
+
+1. On the original workstation, identify the two filenames from the last two
+   entries of the container’s Compose configuration list. For example, in
+   the Linux shell (use `m365-bench` for 365Bench):
+
+   ```sh
+   docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' cloud-bench
+   mkdir -p -m 700 ~/.local/state/openbenches/snapshot-import
+   ```
+
+2. From a trusted backup copy the original `docker-compose.openbenches.<service>.<id>.yml`
+   and `docker-compose.openbenches-state.<service>.<id>.json` into that private
+   directory with mode 600. Keep the names. Do not generate replacements, run
+   the override or post its contents; it can contain private configuration.
+3. Focus the row and press **Space: Repair**. For a **Snapshot protected** row
+   with the originals still in place, skip the copy and save a receipt now.
+   From the checkout you can also run
+   `python3 scripts/setup-components.py repair-bench cloudBench` or substitute
+   `365Bench` on a Linux host with Python 3 and local Docker access.
+
+**Verified (protected)** means the receipt in
+`~/.local/state/openbenches/snapshot-records/` matches the live checkout,
+container and image. Keep the originals in your backup; the receipt stores
+identity metadata, not the override. Setup rechecks the live image tag and
+container on refresh even when the old mount is gone. Repair never starts,
+stops, adopts or removes a bench. If verification fails, check the two exact
+filenames, ownership and permissions. A conflicting original, different checkout,
+or changed image cannot be repaired by substituting files. Preserve the bench
+and investigate instead.
 
 **Keyboard Controls**:
 - `↑/↓` - Move selection up/down

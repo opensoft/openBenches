@@ -132,6 +132,39 @@ initialize_loading_statuses
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(directory.exists())
 
+    def test_snapshot_repair_is_explicit_and_does_not_reactivate_tools(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'bench_cloudBench.row').write_text('snapshot missing\t\n')
+            (directory / 'bench_365Bench.row').write_text('snapshot verified\t\n')
+            command = r'''source "$1/scripts/interactive-setup.sh"
+init_components --loading
+bench_items=(cloudBench 365Bench); CURRENT_SECTION=0; current_selection=0
+component_description[bench_cloudBench]=cloudBench
+component_description[bench_365Bench]=365Bench
+component_status[wsl]=up; component_status[docker]=up; component_status[setup_tools]=up
+status_loader_dir="$2"; status_checks_running=true
+sleep 5 & status_loader_pid=$!
+trap 'kill "$status_loader_pid" 2>/dev/null || :' EXIT
+poll_status_loader
+[[ "${component_status[bench_cloudBench]}" == 'snapshot missing' ]] || exit 10
+[[ "${component_status[bench_365Bench]}" == 'snapshot verified' ]] || exit 11
+draw_ui() { :; }
+refresh_component_statuses() { exit 12; }
+python3() { echo "$2:$3" >> "$status_loader_dir/actions"; }
+handle_input
+status_checks_running=false
+handle_input
+handle_input
+handle_input
+[[ "${component_status[bench_cloudBench]}" == 'snapshot verified' ]] || exit 13
+[[ "${component_checked[bench_cloudBench]}" == false ]] || exit 14
+'''
+            result = subprocess.run(['bash', '-c', command, 'repair', str(ROOT), str(directory)],
+                                    input=' d  ', capture_output=True, text=True, timeout=8)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((directory / 'actions').read_text(), 'repair-bench:cloudBench\n')
+
     def test_rendering_never_runs_discovery(self):
         command = f'''source "{ROOT}/scripts/interactive-setup.sh"
 init_components --loading

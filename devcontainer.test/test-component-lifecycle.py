@@ -143,6 +143,25 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
         assert status()[name] == 'snapshot preserved'
         print(f'PASS stopped {container} recovery through setup: container, mounts, and rollback unchanged', flush=True)
 
+    # Simulate loss of the storage mount, with a private backup but no old receipt.
+    repair_env = dict(env, HOME=str(directory / 'repair-home'))
+    imports = Path(repair_env['HOME']) / '.local/state/openbenches/snapshot-import'
+    imports.mkdir(mode=0o700, parents=True)
+    for source in saved.iterdir():
+        source.chmod(0o600)
+        source.rename(imports / source.name)
+    for index, (name, container) in enumerate(benches.items()):
+        _, _, before, _, since = candidates[container]
+        output = setup_tui(repo, b'\x1b[B' * index + b' ', repair_env, expected_status=130,
+                           quit_after=b'Verified (protected)')
+        assert 'Space: Repair from backup' in output
+        verify_preserved(container, before, since)
+    imports.rename(imports.with_name('offline'))
+    inventory = run(['python3', 'scripts/setup-components.py', 'bench-statuses'], cwd=repo, env=repair_env)
+    assert dict(line.split('\t', 1) for line in inventory.splitlines()) == {
+        name: 'snapshot verified' for name in benches}
+    print('PASS durable repairs with original and import storage offline', flush=True)
+
     tag, _, cloud, _, _ = candidates['cloud-bench']
     run(runtime + ['rename', cloud['Id'], 'fixture-retained-cloud-bench'])
     run(runtime + ['create', '--name', 'cloud-bench', '--restart', 'no', tag, 'true'])

@@ -341,7 +341,25 @@ def regular_workstation_file(path):
     return path.is_file()
 
 
-def snapshot_evidence(name, row, env):
+def snapshot_file_present(path):
+    """Only a genuinely absent file permits fallback, not an invalid original."""
+    if host and host.active():
+        if regular_workstation_file(path):
+            return True
+        result = read_command(['env', 'LC_ALL=C', 'ls', '-dn', '--', str(path)], timeout=5)
+        if result.returncode and result.stderr.rstrip().endswith(': No such file or directory'):
+            return False
+        raise ValueError('Cannot validate the original snapshot file')
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise ValueError('Not a regular snapshot file')
+    return True
+
+
+def snapshot_identity(name, row, env):
     directory, repo, _ = bench_identity(name)
     ref = row['Config']['Image']
     suffix = re.fullmatch(rf'{re.escape(SNAPSHOT_PREFIX + repo)}:before-path-change-([a-f0-9]{{12}})', ref)
@@ -360,10 +378,16 @@ def snapshot_evidence(name, row, env):
     origin = suffix[1]
     if (migration.name != f'docker-compose.openbenches.{repo}.{origin}.yml'
             or pin != migration.with_name(f'docker-compose.openbenches-state.{repo}.{origin}.json')
-            or native_resolve(base) != base or native_resolve(migration) != migration
-            or migration_pin(pin) != {'services': {repo: {'image': ref}}}):
+            or native_resolve(base) != base or '..' in migration.parts):
         raise ValueError('Snapshot does not match the saved migration state')
-    if not all(regular_workstation_file(file) for file in (base, migration)):
+    have_pin = snapshot_file_present(pin)
+    have_override = snapshot_file_present(migration)
+    # The native Tools broker cannot resolve a leaf under a missing parent.
+    if have_override and native_resolve(migration) != migration:
+        raise ValueError('Snapshot override path does not match')
+    if have_pin and migration_pin(pin) != {'services': {repo: {'image': ref}}}:
+        raise ValueError('Snapshot does not match the saved migration state')
+    if not regular_workstation_file(base):
         raise ValueError('Snapshot Compose files are unavailable')
     image_id = row.get('Image', '')
     container_id = row.get('Id', '')
@@ -372,8 +396,16 @@ def snapshot_evidence(name, row, env):
     inspected = read_command(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], env=env)
     if inspected.returncode or inspected.stdout.strip() != image_id:
         raise ValueError('Snapshot image tag no longer points to the container image')
-    return {'schemaVersion': 1, 'bench': name, 'checkout': str(directory), 'containerId': container_id,
-            'imageId': image_id, 'snapshot': ref, 'stateFile': str(pin)}
+    evidence = {'schemaVersion': 1, 'bench': name, 'checkout': str(directory), 'containerId': container_id,
+                'imageId': image_id, 'snapshot': ref, 'stateFile': str(pin)}
+    return evidence, migration, have_pin and have_override
+
+
+def snapshot_evidence(name, row, env):
+    evidence, _, complete = snapshot_identity(name, row, env)
+    if not complete:
+        raise ValueError('Snapshot files missing; use Repair with a verified backup')
+    return evidence
 
 
 def stopped_snapshot(row):
@@ -389,14 +421,94 @@ def recovery_record(evidence):
     return directory / f"{evidence['bench']}.{checkout}.json"
 
 
+def snapshot_directory(kind):
+    return Path.home() / '.local/state/openbenches' / kind
+
+
+def repair_record(evidence):
+    return snapshot_directory('snapshot-records') / f"{evidence['bench']}.{evidence['containerId']}.json"
+
+
+def private_directory(path):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077 or path.resolve(strict=True) != path):
+        raise ValueError('Snapshot records require a private, non-linked directory')
+
+
+def private_data(path, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size > limit):
+            raise ValueError('Unsafe snapshot file')
+        data = handle.read(limit + 1)
+        if not data or len(data) > limit:
+            raise ValueError('Invalid snapshot file size')
+        return data
+
+
+def checked_import(evidence, migration):
+    directory = snapshot_directory('snapshot-import')
+    private_directory(directory)
+    pin = private_data(directory / Path(evidence['stateFile']).name, MAX_RECOVERY_BYTES)
+    repo = SNAPSHOT_BENCHES[evidence['bench']]
+    if json.loads(pin) != {'services': {repo: {'image': evidence['snapshot']}}}:
+        raise ValueError('Backup pin does not match the snapshot')
+    # Recognize the emitted Compose header only. Never load or execute YAML.
+    override = private_data(directory / migration.name, 65536).decode('utf-8')
+    service = re.escape(repo)
+    if not re.match(rf"""\s*services:[ \t]*\r?\n[ \t]+(['"]?){service}\1:[ \t]*\r?\n""", override):
+        raise ValueError('Backup does not describe the expected Compose service')
+
+
+def repair_bench(name):
+    """Verify migration metadata only. Running containers remain protected."""
+    env = local_docker_environment()
+    row = snapshot_candidate(name, docker_inventory(env)[1])
+    if not row:
+        raise ValueError('No retained migration snapshot')
+    evidence, migration, complete = snapshot_identity(name, row, env)
+    record = repair_record(evidence)
+    if repair_matches(evidence):
+        return
+    if not complete:
+        try:
+            checked_import(evidence, migration)
+        except (OSError, ValueError) as exc:
+            raise ValueError('Provide both matching private backup files in '
+                             '~/.local/state/openbenches/snapshot-import/') from exc
+    current = snapshot_candidate(name, docker_inventory(env)[1])
+    if not current or snapshot_identity(name, current, env) != (evidence, migration, complete):
+        raise ValueError('Snapshot changed during verification')
+    record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_directory(record.parent)
+    write_record(record, evidence)
+
+
+def repair_matches(evidence):
+    record = repair_record(evidence)
+    try:
+        private_directory(record.parent)
+    except FileNotFoundError:
+        return False
+    return recovery_record_matches(record, evidence)
+
+
+def snapshot_status(name, row, env):
+    evidence, _, complete = snapshot_identity(name, row, env)
+    if recovery_record_matches(recovery_record(evidence), evidence):
+        return 'snapshot preserved'
+    if repair_matches(evidence):
+        return 'snapshot verified'
+    if not complete:
+        return 'snapshot missing'
+    return 'snapshot recoverable' if stopped_snapshot(row) else 'snapshot protected'
+
+
 def recovery_record_matches(path, evidence):
     try:
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
-            info = os.fstat(handle.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_mode & 0o077 or info.st_size > MAX_RECOVERY_BYTES):
-                return False
-            return json.loads(handle.read(MAX_RECOVERY_BYTES + 1)) == evidence
+        return json.loads(private_data(path, MAX_RECOVERY_BYTES)) == evidence
     except (OSError, ValueError):
         return False
 
@@ -416,6 +528,10 @@ def recover_bench(name):
     info = record.parent.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError('Snapshot recovery requires a private state directory')
+    write_record(record, evidence)
+
+
+def write_record(record, evidence):
     # Publish one private, atomic record; the installed container stays intact.
     temporary = None
     try:
@@ -450,11 +566,7 @@ def bench_statuses(include_legacy_rust=False):
             row = snapshot_candidate(name, inventory[1])
             if row:
                 try:
-                    evidence = snapshot_evidence(name, row, env)
-                    if recovery_record_matches(recovery_record(evidence), evidence):
-                        state = 'snapshot preserved'
-                    else:
-                        state = 'snapshot recoverable' if stopped_snapshot(row) else 'snapshot protected'
+                    state = snapshot_status(name, row, env)
                 except (OSError, ValueError, subprocess.TimeoutExpired):
                     state = 'snapshot unverified'
         print(name + '\t' + state)
@@ -506,7 +618,8 @@ def tool_statuses():
 def main():
     cancellation_signals()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('tool-status', 'tool-statuses', 'bench-statuses', 'recover-bench', 'uninstall'))
+    parser.add_argument('action', choices=('tool-status', 'tool-statuses', 'bench-statuses',
+                                           'recover-bench', 'repair-bench', 'uninstall'))
     parser.add_argument('component', nargs='?')
     parser.add_argument('--include-legacy-rust', action='store_true')
     args = parser.parse_args()
@@ -518,6 +631,9 @@ def main():
         bench_statuses(args.include_legacy_rust)
     elif args.action == 'tool-status':
         print('installed' if tool_installed(args.component) else 'not installed')
+    elif args.action == 'repair-bench':
+        repair_bench(args.component)
+        print('Snapshot verified. Only local metadata was saved; Docker was not changed.')
     elif args.action == 'recover-bench':
         recover_bench(args.component)
         print('Snapshot preserved. Container, mounts, volumes, and rollback image were not changed.')

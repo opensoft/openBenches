@@ -303,6 +303,7 @@ def bench_resources(name, inventory):
 SNAPSHOT_BENCHES = {'cloudBench': 'cloud-bench', '365Bench': 'm365-bench'}
 SNAPSHOT_PREFIX = 'localhost/openbenches-local-state/'
 MAX_RECOVERY_BYTES = 4096
+MAX_OVERRIDE_BYTES = 65536
 
 
 def snapshot_candidate(name, rows):
@@ -313,7 +314,7 @@ def snapshot_candidate(name, rows):
     return None
 
 
-def migration_pin(path):
+def migration_data(path, limit):
     # The saved Compose override may be outside the Tools mounts. Read only
     # the bounded, canonical regular file through the existing native broker.
     if native_resolve(path) != path:
@@ -321,7 +322,7 @@ def migration_pin(path):
     if host and host.active():
         if read_command(['test', '-f', str(path)], timeout=5).returncode:
             raise ValueError('Snapshot state file is unavailable')
-        result = read_command(['head', '-c', str(MAX_RECOVERY_BYTES + 1), '--', str(path)], timeout=5)
+        result = read_command(['head', '-c', str(limit + 1), '--', str(path)], timeout=5)
         if result.returncode:
             raise ValueError('Snapshot state file is unreadable')
         data = result.stdout.encode()
@@ -329,10 +330,24 @@ def migration_pin(path):
         if not path.is_file():
             raise ValueError('Snapshot state file is unavailable')
         with path.open('rb') as handle:
-            data = handle.read(MAX_RECOVERY_BYTES + 1)
-    if len(data) > MAX_RECOVERY_BYTES:
+            data = handle.read(limit + 1)
+    if len(data) > limit:
         raise ValueError('Snapshot state file is too large')
-    return json.loads(data)
+    return data
+
+
+def snapshot_json(data):
+    try:
+        return json.loads(data)
+    except RecursionError as exc:
+        raise ValueError('Snapshot metadata is too deeply nested') from exc
+
+
+def check_service(data, repo):
+    # Only recognize the emitted service header. Do not interpret or run YAML.
+    pattern = rf"""\s*services:[ \t]*\r?\n[ \t]+(['"]?){re.escape(repo)}\1:[ \t]*\r?\n"""
+    if not re.match(pattern, data.decode('utf-8')):
+        raise ValueError('Snapshot override does not describe the expected Compose service')
 
 
 def regular_workstation_file(path):
@@ -383,10 +398,12 @@ def snapshot_identity(name, row, env):
     have_pin = snapshot_file_present(pin)
     have_override = snapshot_file_present(migration)
     # The native Tools broker cannot resolve a leaf under a missing parent.
-    if have_override and native_resolve(migration) != migration:
-        raise ValueError('Snapshot override path does not match')
-    if have_pin and migration_pin(pin) != {'services': {repo: {'image': ref}}}:
-        raise ValueError('Snapshot does not match the saved migration state')
+    if have_override:
+        check_service(migration_data(migration, MAX_OVERRIDE_BYTES), repo)
+    if have_pin:
+        saved = snapshot_json(migration_data(pin, MAX_RECOVERY_BYTES))
+        if saved != {'services': {repo: {'image': ref}}}:
+            raise ValueError('Snapshot does not match the saved migration state')
     if not regular_workstation_file(base):
         raise ValueError('Snapshot Compose files are unavailable')
     image_id = row.get('Image', '')
@@ -453,19 +470,25 @@ def checked_import(evidence, migration):
     private_directory(directory)
     pin = private_data(directory / Path(evidence['stateFile']).name, MAX_RECOVERY_BYTES)
     repo = SNAPSHOT_BENCHES[evidence['bench']]
-    if json.loads(pin) != {'services': {repo: {'image': evidence['snapshot']}}}:
+    if snapshot_json(pin) != {'services': {repo: {'image': evidence['snapshot']}}}:
         raise ValueError('Backup pin does not match the snapshot')
-    # Recognize the emitted Compose header only. Never load or execute YAML.
-    override = private_data(directory / migration.name, 65536).decode('utf-8')
-    service = re.escape(repo)
-    if not re.match(rf"""\s*services:[ \t]*\r?\n[ \t]+(['"]?){service}\1:[ \t]*\r?\n""", override):
-        raise ValueError('Backup does not describe the expected Compose service')
+    check_service(private_data(directory / migration.name, MAX_OVERRIDE_BYTES), repo)
+
+
+def inspect_snapshot(name, env):
+    repo = SNAPSHOT_BENCHES.get(name)
+    if not repo:
+        raise ValueError('Unsupported snapshot bench')
+    result = read_command(['docker', 'container', 'inspect', repo], env=env)
+    if result.returncode:
+        raise ValueError('Could not inspect the selected snapshot')
+    return snapshot_candidate(name, json.loads(result.stdout))
 
 
 def repair_bench(name):
     """Verify migration metadata only. Running containers remain protected."""
     env = local_docker_environment()
-    row = snapshot_candidate(name, docker_inventory(env)[1])
+    row = inspect_snapshot(name, env)
     if not row:
         raise ValueError('No retained migration snapshot')
     evidence, migration, complete = snapshot_identity(name, row, env)
@@ -478,7 +501,7 @@ def repair_bench(name):
         except (OSError, ValueError) as exc:
             raise ValueError('Provide both matching private backup files in '
                              '~/.local/state/openbenches/snapshot-import/') from exc
-    current = snapshot_candidate(name, docker_inventory(env)[1])
+    current = inspect_snapshot(name, env)
     if not current or snapshot_identity(name, current, env) != (evidence, migration, complete):
         raise ValueError('Snapshot changed during verification')
     record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -508,7 +531,7 @@ def snapshot_status(name, row, env):
 
 def recovery_record_matches(path, evidence):
     try:
-        return json.loads(private_data(path, MAX_RECOVERY_BYTES)) == evidence
+        return snapshot_json(private_data(path, MAX_RECOVERY_BYTES)) == evidence
     except (OSError, ValueError):
         return False
 

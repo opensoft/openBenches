@@ -126,7 +126,7 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
         label_args = [arg for key, value in labels.items() for arg in ('--label', f'com.docker.compose.{key}={value}')]
         run(runtime + ['create', '--name', container, '--restart', 'no', *label_args,
                        '--mount', f'type=bind,src={projects},dst=/workspace/projects',
-                       '--mount', f'type=volume,src={volume},dst=/data', tag, 'true'])
+                       '--mount', f'type=volume,src={volume},dst=/data', tag, 'sleep', '3600'])
         record = inspect(container)
         assert record['State']['Status'] == 'created' and record['Image'] == snapshot, record['State']
         candidates[container] = (tag, snapshot, record, files[2], docker_timestamp())
@@ -150,10 +150,16 @@ def verify_snapshot_recovery(repo, env, directory, projects, volume):
     for source in saved.iterdir():
         source.chmod(0o600)
         source.rename(imports / source.name)
+    saved.rmdir()
     for index, (name, container) in enumerate(benches.items()):
         _, _, before, _, since = candidates[container]
+        if container == 'm365-bench':
+            run(runtime + ['start', container])
+            before = inspect(container)
+            assert before['State']['Running'] and before['State']['Pid'] > 0
+            since = docker_timestamp()
         output = setup_tui(repo, b'\x1b[B' * index + b' ', repair_env, expected_status=130,
-                           quit_after=b'Verified (protected)')
+                           quit_after=f'{name} · Verified (protected)'.encode())
         assert 'Space: Repair from backup' in output
         verify_preserved(container, before, since)
     imports.rename(imports.with_name('offline'))

@@ -292,10 +292,17 @@ done
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
-    def test_docker_unreachable_and_windows_engine_are_down(self):
+    def test_docker_unreachable_and_windows_engine_by_platform(self):
         for answer in ('return 1', 'echo windows'):
-            with self.subTest(answer=answer):
-                self.assertEqual(self.shell(f'docker() {{ {answer}; }}; workbenches_docker_state'), 'down')
+            for wsl, expected in ((False, 'down'), (True, 'needs_config')):
+                with self.subTest(answer=answer, wsl=wsl):
+                    probe = f'''docker() {{ {answer}; }}
+workbenches_ubuntu_wsl() {{ return {0 if wsl else 1}; }}
+workbenches_missing_wsl_engine() {{ return 1; }}
+workbenches_local_docker_service() {{ return 1; }}
+workbenches_selected_docker_endpoint() {{ return 1; }}
+workbenches_docker_state'''
+                    self.assertEqual(self.shell(probe), expected)
 
     def test_managed_container_requires_owner_home_and_health(self):
         for role in ('tools', 'vault'):

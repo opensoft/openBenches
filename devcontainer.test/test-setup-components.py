@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -302,7 +303,7 @@ class SnapshotRecoveryTests(unittest.TestCase):
         migration = self.root / f'docker-compose.openbenches.{repo}.{suffix}.yml'
         pin = self.root / f'docker-compose.openbenches-state.{repo}.{suffix}.json'
         base.touch()
-        migration.touch()
+        migration.write_text(f"services:\n  {repo}:\n    image: original\n")
         pin.write_text(json.dumps({'services': {repo: {'image': tag}}}))
         row = {'Id': 'b' * 64, 'Name': '/' + repo, 'Image': self.image_id, 'Config': {'Image': tag, 'Labels': {
             'com.docker.compose.project': 'sys-benches', 'com.docker.compose.service': repo,
@@ -311,6 +312,7 @@ class SnapshotRecoveryTests(unittest.TestCase):
         }}, 'HostConfig': {'RestartPolicy': {'Name': 'no'}},
             'State': {'Status': 'created', 'Running': False}, 'Mounts': [{'Name': 'retained-data'}]}
         patch.object(components, 'docker_inventory', return_value=({tag}, [row])).start()
+        self.by_name = patch.object(components, 'inspect_snapshot', return_value=row).start()
         return row, pin
 
     def status(self):
@@ -340,6 +342,8 @@ class SnapshotRecoveryTests(unittest.TestCase):
         self.apply.assert_not_called()
 
     def moved(self, name="cloudBench"):
+        if os.name != "posix":
+            self.skipTest("private imports require POSIX permissions")
         repo = components.SNAPSHOT_BENCHES[name]
         row, pin = self.fixture(name, repo)
         row["State"] = {"Status": "running", "Running": True}
@@ -421,6 +425,34 @@ class SnapshotRecoveryTests(unittest.TestCase):
             components.repair_bench("cloudBench")
         self.assertEqual(self.status(), "snapshot missing")
 
+    def test_original_override_conflict_blocks_import_and_receipts(self):
+        _, pin, backup, yaml = self.moved()
+        original = self.root / yaml.name
+        original.write_text('services:\n  other:\n')
+        for with_pin in (False, True):
+            if with_pin:
+                pin.write_bytes(backup.read_bytes())
+            self.assertEqual(self.status(), 'snapshot unverified')
+            with self.assertRaisesRegex(ValueError, 'service'):
+                components.repair_bench('cloudBench')
+        original.unlink()
+        components.repair_bench('cloudBench')
+        original.write_text('services:\n  other:\n')
+        self.assertEqual(self.status(), 'snapshot unverified')
+
+    def test_nested_import_or_receipt_does_not_break_inventory(self):
+        _, _, pin, _ = self.moved()
+        nested = '[' * 1200 + ']' * 1200
+        good = pin.read_bytes()
+        pin.write_text(nested)
+        with self.assertRaisesRegex(ValueError, 'private backup'):
+            components.repair_bench('cloudBench')
+        pin.write_bytes(good)
+        components.repair_bench('cloudBench')
+        next(components.snapshot_directory('snapshot-records').glob('*.json')).write_text(nested)
+        self.assertEqual(self.status(), 'snapshot missing')
+
+    @unittest.skipUnless(os.name == 'posix', 'private receipt permissions are a POSIX contract')
     def test_legacy_recovery_survives_loss_of_originals(self):
         row, pin = self.fixture("365Bench", "m365-bench")
         components.recover_bench("365Bench")
@@ -429,6 +461,7 @@ class SnapshotRecoveryTests(unittest.TestCase):
         row["Id"] = "e" * 64
         self.assertEqual(self.status(), "snapshot missing")
 
+    @unittest.skipUnless(os.name == 'posix', 'private receipt permissions are a POSIX contract')
     def test_running_original_can_be_recorded_but_not_adopted(self):
         row, pin = self.fixture("365Bench", "m365-bench")
         row["State"] = {"Status": "running", "Running": True}
@@ -441,10 +474,17 @@ class SnapshotRecoveryTests(unittest.TestCase):
     def test_repair_rereads_inventory_before_publishing(self):
         row, _, _, _ = self.moved()
         replacement = dict(row, Id="f" * 64)
-        components.docker_inventory.side_effect = [(set(), [row]), (set(), [replacement])]
+        components.docker_inventory.side_effect = AssertionError("unexpected global Docker inventory")
+        self.by_name.side_effect = [row, replacement]
         with self.assertRaisesRegex(ValueError, "changed"):
             components.repair_bench("cloudBench")
         self.assertFalse(components.snapshot_directory("snapshot-records").exists())
+
+    def test_only_the_named_container_is_inspected(self):
+        row = {'Name': '/cloud-bench', 'Config': {'Image': components.SNAPSHOT_PREFIX + 'fixture'}}
+        self.inspect.return_value.stdout = json.dumps([row])
+        self.assertEqual(components.inspect_snapshot('cloudBench', {}), row)
+        self.inspect.assert_called_once_with(['docker', 'container', 'inspect', 'cloud-bench'], env={})
 
     def test_oversized_and_symlinked_imports_are_not_used(self):
         _, _, pin, override = self.moved()
@@ -458,20 +498,32 @@ class SnapshotRecoveryTests(unittest.TestCase):
             components.repair_bench("cloudBench")
 
     def test_tools_broker_does_not_resolve_missing_migration_parent(self):
-        _, original, _, _ = self.moved()
-        def resolve(path):
-            if path.parent == original.parent:
-                raise OSError("cannot cd to missing parent")
-            return path.resolve()
+        row, _, _, _ = self.moved()
+        labels = row["Config"]["Labels"]
+        key = "com.docker.compose.project.config_files"
+        base, *records = labels[key].split(",")
+        labels[key] = ",".join([base, *(str(self.root / "gone" / Path(p).name) for p in records)])
+        session = self.root / "session"
+        session.mkdir(mode=0o700)
+        spec = importlib.util.spec_from_file_location("broker", ROOT / "tools-container/workbenches_host.py")
+        broker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(broker)
 
         def host_command(argv, **kwargs):
             if argv[0] == "docker":
                 return self.inspect.return_value
-            return subprocess.run(argv, capture_output=True, text=True, timeout=5)
+            return broker.run(argv, capture_output=True, text=True, **kwargs)
 
-        with patch.object(components, "host") as broker:
-            broker.active.return_value = True
-            broker.resolve.side_effect = resolve
+        with patch.object(components, "host", broker), patch.dict(
+                os.environ, WORKBENCHES_HOST_RPC=str(session), WORKBENCHES_NATIVE_PATH=os.environ["PATH"]):
+            process = subprocess.Popen(["bash", ROOT / "scripts/lib/tools-host-broker.sh", session])
+            self.addCleanup(process.wait, timeout=5)
+            self.addCleanup(process.terminate)
+            for _ in range(200):
+                if (session / "alive").exists():
+                    break
+                time.sleep(0.01)
+            self.assertTrue((session / "alive").exists())
             self.inspect.side_effect = host_command
             self.assertEqual(self.status(), "snapshot missing")
             components.repair_bench("cloudBench")

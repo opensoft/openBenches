@@ -450,6 +450,25 @@ class ReleaseAutomationTests(unittest.TestCase):
         self.assertFalse(report['publishable'])
         self.assertEqual(report['waived'][0]['suite'], 'arch-native')
 
+    def download_release_artifacts(self, args, summary, *, missing_native=False):
+        directory = Path(args[args.index('--dir') + 1])
+        directory.mkdir(parents=True, exist_ok=True)
+        # gh extracts one named artifact directly, but groups pattern matches by name.
+        if '--name' in args:
+            self.assertNotIn('--pattern', args)
+            self.assertEqual(args[args.index('--name') + 1], 'release-summary')
+            rv.atomic(directory / 'summary.report', summary)
+            return ''
+        self.assertIn('--pattern', args)
+        self.assertEqual(args[args.index('--pattern') + 1], 'release-evidence-*')
+        for path in self.reports.glob('*.json'):
+            if missing_native and path.stem == 'native':
+                continue
+            target = directory / f'release-evidence-{path.stem}' / path.name
+            target.parent.mkdir()
+            target.write_bytes(path.read_bytes())
+        return ''
+
     def test_publisher_rechecks_waiver_and_appends_generated_exception_notes(self):
         self.configure_arch_waiver()
         notes = self.root / 'docs/release-1.6.2.md'; notes.parent.mkdir(); notes.write_text('Fixture release')
@@ -474,15 +493,10 @@ class ReleaseAutomationTests(unittest.TestCase):
                         if kwargs.get('absent'): return None
                         return json.dumps(metadata if 'actions/runs/' in args[1] else {'object': {'sha': commit}})
                     if args[:2] == ('run', 'download'):
-                        directory = Path(args[args.index('--dir') + 1]); directory.mkdir(parents=True, exist_ok=True)
-                        if args[args.index('--pattern') + 1] == 'release-summary':
-                            summary = dict(publishable=True, mode='release', run=run, source=self.identity)
-                            if reported is not None: summary['waived'] = reported
-                            rv.atomic(directory / 'summary.report', summary)
-                        else:
-                            for path in self.reports.glob('*.json'):
-                                target = directory / path.stem / path.name; target.parent.mkdir(); target.write_bytes(path.read_bytes())
-                        return ''
+                        summary = dict(publishable=True, mode='release', run=run, source=self.identity)
+                        if reported is not None:
+                            summary['waived'] = reported
+                        return self.download_release_artifacts(args, summary)
                     if args[:2] == ('release', 'create'):
                         published.append(Path(args[args.index('--notes-file') + 1]).read_text())
                         self.assertEqual(rv.read(Path(args[3]))['waived'], waived)
@@ -796,18 +810,14 @@ class ReleaseAutomationTests(unittest.TestCase):
                 if args[0] == 'api':
                     return json.dumps(metadata if 'actions/runs/' in args[1] else {'object':{'sha':commit}})
                 if args[:2] == ('run','download'):
-                    directory = Path(args[args.index('--dir') + 1]); directory.mkdir(parents=True, exist_ok=True)
-                    if args[args.index('--pattern') + 1] == 'release-summary':
-                        rv.atomic(directory / 'summary.report', {'publishable':mode=='release','mode':mode,'run':run,'source':self.identity})
-                    else:
-                        for path in self.reports.glob('*.json'):
-                            if missing and path.stem == 'native': continue
-                            target = directory / path.stem / path.name; target.parent.mkdir(); target.write_bytes(path.read_bytes())
-                    return ''
+                    summary = dict(publishable=mode == 'release', mode=mode, run=run, source=self.identity)
+                    return self.download_release_artifacts(args, summary, missing_native=missing)
                 raise AssertionError(args)
             with patch.object(publisher,'DEFAULT_MANIFEST',self.manifest_path), patch.object(publisher,'gh',side_effect=fake_gh), \
                  patch.dict(os.environ,{'GITHUB_REPOSITORY':'o/r'}), patch.object(sys,'argv',['publish','--root',str(self.root),'--run-id','17','--version','1.6.0','--publish']):
-                with self.assertRaises(rv.ValidationError): publisher.main()
+                expected = 'full_release_evidence_required' if mode == 'fixtures' else 'invalid_release_evidence'
+                with self.assertRaisesRegex(rv.ValidationError, expected):
+                    publisher.main()
             self.assertEqual(writes, [])
 
     def test_arch_vm_configuration_has_no_passwords_or_runner_registration(self):

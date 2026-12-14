@@ -64,7 +64,8 @@ def main():
     if not notes.is_file(): raise ValidationError('release_notes_required')
     with tempfile.TemporaryDirectory(prefix='validated-release-') as temp:
         directory = Path(temp)
-        gh('run', 'download', args.run_id, '--repo', repository, '--pattern', 'release-summary', '--dir', str(directory / 'summary'))
+        # A pattern nests even a single match under its artifact name.
+        gh('run', 'download', args.run_id, '--repo', repository, '--name', 'release-summary', '--dir', str(directory / 'summary'))
         summary = read(directory / 'summary/summary.report')
         if summary.get('publishable') is not True or summary.get('mode') != 'release' or summary.get('run') != expected_run:
             raise ValidationError('full_release_evidence_required')

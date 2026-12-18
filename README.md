@@ -4,6 +4,24 @@ Release tracking starts at **v1.5.0**. Run `./setup.sh --version` to identify
 this checkout. See [the release process](docs/releases.md) for source freezes,
 immutable release tags, pinned installations, and validation requirements.
 
+## Install the stable release
+
+Install [OpenBenches v1.6.1](https://github.com/opensoft/openBenches/releases/tag/v1.6.1)
+from a Linux terminal with Git and curl. On Windows, use an Ubuntu WSL 2
+terminal rather than PowerShell.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/opensoft/openBenches/v1.6.1/bootstrap.sh \
+  -o openbenches-bootstrap.sh &&
+bash openbenches-bootstrap.sh --branch v1.6.1 \
+  --directory "$HOME/Projects/openBenches-v1.6.1" --setup
+```
+
+This launches setup from the `v1.6.1` tag in `~/Projects/openBenches-v1.6.1`.
+The versioned directory keeps the release separate from development checkouts.
+Company sign-in is optional. See [Development (main)](#development-main) if you
+want to work on the repository instead.
+
 ## Project command
 
 Generic project creation now lives in
@@ -75,13 +93,15 @@ A layered Docker-based development environment system. Each "bench" is a self-co
 
 ## Quick Start
 
+### Development (main)
+
 On the v1.6 development branch, setup adds a third **Profiles** page (**G**):
 personal email and verified GitHub linking, then any number of company profiles
 with separate organization sign-ins. See [Profiles onboarding](docs/profiles.md).
 This feature is outside the v1.5 release scope.
 
-These commands follow `main`. For a frozen deployment, use the version-specific
-bootstrap in [the release guide](docs/releases.md#install-a-published-release).
+These commands follow `main`. For a frozen installation,
+[install the stable release](#install-the-stable-release) above.
 
 On a new workstation, install Git and download the standalone bootstrap.
 

@@ -77,6 +77,32 @@ def allocate(profile, manifest, prepared, expected_source, expected_disk, observ
 
 
 @dataclass(frozen=True)
+class GuestReport:
+    reset_id: str
+    disk: str
+    host_key_id: str
+    operator_key_id: str
+    guest: str
+    memory_mib: int
+    swap_mib: int
+    disk_gib: int
+    marker: bool
+    tools_verified: bool
+    private_docker: bool
+    restricted_network: bool
+
+    def matches(self, job):
+        allocation = (self.reset_id, self.disk, self.host_key_id, self.operator_key_id)
+        expected = (job.reset_id, job.disk, job.host_key_id, job.operator_key_id)
+        capacity = ((self.memory_mib, job.memory_mib), (self.swap_mib, job.swap_mib),
+                    (self.disk_gib, 80))
+        checks = (self.marker, self.tools_verified, self.private_docker, self.restricted_network)
+        return (allocation == expected and self.guest == 'arch'
+                and all(type(value) is int and value >= minimum for value, minimum in capacity)
+                and all(flag is True for flag in checks))
+
+
+@dataclass(frozen=True)
 class Inspection:
     reset_id: str
     golden_sha256: str
@@ -97,7 +123,8 @@ def simulate(job, fixture):
     started = fixture.clock()
     try:
         fixture.boot_copy(job)
-        if fixture.guest_ready(job) is not True:
+        report = fixture.guest_ready(job)
+        if type(report) is not GuestReport or not report.matches(job):
             raise ValueError('guest markers, tools or isolation not verified')
         for case in CASES:
             check_deadline(started, fixture.clock(), job.timeout)

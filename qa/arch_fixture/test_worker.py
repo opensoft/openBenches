@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from worker import CASES, Inspection, Profile, allocate, simulate
+from worker import CASES, GuestReport, Inspection, Profile, allocate, simulate
 
 MANIFEST = json.loads((HERE.parents[1] / 'config/release-tests.json').read_text())
 SOURCE = 'a' * 64
@@ -30,8 +30,14 @@ class FakeHost:
         self.keys = set()
         self.golden = GOLDEN
         self.clock = Mock(return_value=0)
-        self.guest_ready = Mock(return_value=True)
+        self.guest_ready = Mock(side_effect=self.report)
         self.perform = Mock(return_value=True)
+
+    @staticmethod
+    def report(job):
+        return GuestReport(job.reset_id, job.disk, job.host_key_id, job.operator_key_id,
+                           'arch', 16384, 8192, 80, marker=True, tools_verified=True,
+                           private_docker=True, restricted_network=True)
 
     def boot_copy(self, job):
         self.disks.add(job.disk)
@@ -107,7 +113,7 @@ class ArchTests(unittest.TestCase):
 
     def test_reject_bad_guest_and_still_dispose(self):
         host = FakeHost()
-        host.guest_ready.return_value = False
+        host.guest_ready = Mock(return_value=True)
         with self.assertRaisesRegex(ValueError, 'guest'):
             simulate(new_job(), host)
         host.perform.assert_not_called()
@@ -120,6 +126,25 @@ class ArchTests(unittest.TestCase):
         self.assertEqual(result['outcome'], 'case-failed')
         self.assertTrue(result['cleanupVerified'])
         self.assertNotIn('cleanup', result['completed'])
+
+    def test_guest_facts_must_belong_to_this_copy_before_cases(self):
+        for profile in (KVM, HYPERV):
+            job, old = new_job(profile), new_job(profile)
+            for field, value in (
+                    ('reset_id', old.reset_id), ('disk', old.disk),
+                    ('host_key_id', old.host_key_id), ('operator_key_id', old.operator_key_id),
+                    ('guest', 'wsl'), ('memory_mib', 16383), ('swap_mib', 8191),
+                    ('disk_gib', 79), ('swap_mib', 8192.0), ('marker', 1),
+                    ('tools_verified', False), ('private_docker', False),
+                    ('restricted_network', False)):
+                host = FakeHost()
+                host.guest_ready = Mock(return_value=replace(host.report(job), **{field: value}))
+                with self.subTest(profile=profile.backend, field=field):
+                    with self.assertRaisesRegex(ValueError, 'guest'):
+                        simulate(job, host)
+                    host.perform.assert_not_called()
+                    self.assertFalse(host.running or host.disks or host.keys)
+                    self.assertEqual(host.golden, GOLDEN)
 
     def test_bad_inspection_fails_even_after_six_successes(self):
         for change in ({'golden_sha256': SOURCE}, {'reset_id': 'old'},

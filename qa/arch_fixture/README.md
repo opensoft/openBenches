@@ -16,6 +16,11 @@ or its exact 1.6.2 waiver. Rehearsing a contract is not release qualification.
   distribution. The 16 GiB job and 8 GiB guest swap match the existing
   controller. Allow at least 2 GiB host reserve plus any higher station
   requirement, and space for an 80 GiB private disk.
+- A generic ready flag is not enough. The simulated guest report must match
+  the new reset ID, disk and both key IDs. Report configured RAM and virtual
+  disk size (not free space inside the guest), active swap, the native marker,
+  verified tools, private Docker state and restricted network. A mismatch
+  skips every case but still enters disposal and inspection.
 - The pinned source image and the prepared disk have **different** hashes.
   The latter needs a separately trusted measurement. The model never reads
   an image, signs an inventory, converts a disk or allocates real keys.

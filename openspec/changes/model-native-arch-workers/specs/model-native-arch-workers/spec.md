@@ -11,3 +11,7 @@ and SHALL NOT register a runner or treat a simulation as native acceptance.
 #### Scenario: Incomplete or interrupted run
 - **WHEN** a case fails, times out or is cancelled
 - **THEN** attempt cleanup and do not report success or reuse a dirty allocation
+
+#### Scenario: Stale or incomplete guest report
+- **WHEN** readiness lacks the current allocation, native guest, capacity, provenance or isolation checks
+- **THEN** refuse all six cases and still verify disposal

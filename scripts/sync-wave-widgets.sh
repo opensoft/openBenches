@@ -40,7 +40,7 @@ if [[ -z "$config_dir" ]]; then
 fi
 
 inventory="$(python3 "$root/scripts/setup-components.py" bench-statuses)" || exit 1
-for bench in pyBench flutterBench cppBench rustBench cloudBench; do
+for bench in pyBench flutterBench cppBench cloudBench; do
     if ! grep -Eq "^$bench"$'\t''(installed|image only|needs setup)$' <<< "$inventory"; then
         echo 'Wave widget sync skipped because the bench inventory could not be verified.' >&2
         exit 0

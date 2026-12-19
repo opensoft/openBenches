@@ -81,6 +81,15 @@ class ReleaseFramework(unittest.TestCase):
                  for s in plan['external']]
         ready = preflight['readiness']
         self.assertEqual(ready(plan, fleet, True), (plan['external'], []))
+        # These jobs run serially; a capability can serve successive jobs
+        # after reset. Unknown availability, however, is not idle.
+        desktop = next(r for r in fleet if {'name': 'desktop'} in r['labels'])
+        self.assertEqual([s['suite'] for s in ready(plan, [desktop], True)[0]],
+                         ['github-live', 'company-live', 'device-live'])
+        for busy in (None, 0, 'false'):
+            self.assertFalse(ready(plan, [dict(desktop, busy=busy)], True)[0])
+        del desktop['busy']
+        self.assertFalse(ready(plan, [desktop], True)[0])
         for workers, configured in ((fleet, False), ([], True),
                                     ([dict(r, busy=True) for r in fleet], True)):
             matched, blocked = ready(plan, workers, configured)
@@ -114,3 +123,23 @@ class ReleaseFramework(unittest.TestCase):
                 result = self.gate()
                 self.assertFalse(result['publishable'])
                 self.assertEqual(result['errors'], [dict(suite='device-live', reason=reason)])
+
+    def test_ambiguous_evidence_is_not_a_pass(self):
+        self.seed()
+        file = self.reports / 'device-live.json'
+        original = file.read_text()
+        file.write_text('{"cleanup":"failed",' + original[1:])
+        with self.assertRaisesRegex(rv.ValidationError, 'duplicate_json_field'):
+            self.gate()
+
+    def test_boolean_is_not_a_schema_version(self):
+        manifest = self.reports / 'manifest.input'
+        rv.atomic(manifest, dict(self.manifest, schemaVersion=True))
+        with self.assertRaisesRegex(rv.ValidationError, 'invalid_manifest'):
+            rv.load_manifest(manifest)
+        self.seed()
+        file = self.reports / 'device-live.json'
+        rv.atomic(file, dict(rv.read(file), schemaVersion=True))
+        result = self.gate()
+        self.assertFalse(result['publishable'])
+        self.assertEqual(result['errors'], [dict(suite='device-live', reason='invalid_schema_version')])

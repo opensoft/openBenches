@@ -4,7 +4,12 @@ This branch carries the release manifest and Python validation, preflight,
 planning and watchdog code from OpenBenches 34b7ca3e. The candidate supplies
 its own version, source lock and test files. Wave uses this line's native
 `bench-statuses` interface; its fixture supplies disposable settings, a fake
-inventory and a controlled executable path. Setup is not changed.
+inventory and a controlled executable path. The 1.7 catalog omits rustBench;
+its existing widgets are left alone. Setup is not changed.
+
+Preflight checks serial capabilities, not simultaneous capacity. It requires
+an explicit idle signal. Evidence with duplicate JSON fields or a non-integer
+schema version is rejected, even if the other fields look successful.
 
 From a clean 1.7 checkout:
 

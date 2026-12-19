@@ -26,11 +26,18 @@ CI_SUITES = {'source', 'setup', 'launchers', 'estate'}
 class ValidationError(ValueError): pass
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValidationError('duplicate_json_field')
+    return result
+
+
 def read(path):
     path = Path(path)
     if path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
         raise ValidationError('unsafe_or_oversized_evidence')
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(), object_pairs_hook=unique_fields)
 
 
 def digest(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -50,7 +57,9 @@ def git(root, *args):
 
 def load_manifest(path=DEFAULT_MANIFEST):
     data = read(path)
-    if data.get('schemaVersion') != 1 or type(data.get('maxAgeSeconds')) is not int or not 60 <= data['maxAgeSeconds'] <= 172800:
+    if type(data.get('schemaVersion')) is not int or data['schemaVersion'] != 1:
+        raise ValidationError('invalid_manifest')
+    if type(data.get('maxAgeSeconds')) is not int or not 60 <= data['maxAgeSeconds'] <= 172800:
         raise ValidationError('invalid_manifest')
     if not isinstance(data.get('suites'), dict) or not data['suites']: raise ValidationError('empty_manifest')
     for name, suite in data['suites'].items():
@@ -528,7 +537,7 @@ def run_external(root, suite, report, config_path):
             if diagnostic: report['runner']['failure'] = diagnostic
             report.update(status='failed', reason='adapter_failed'); return
         output.seek(0); raw = output.read()
-    value = json.loads(raw)
+    value = json.loads(raw, object_pairs_hook=unique_fields)
     # Minimal allowlist prevents tokens, device codes, cookies and private traces
     # from entering public Actions artifacts. Case IDs/status are manifest-bound.
     if set(value) != {'source', 'run', 'suite', 'cases', 'cleanup', 'resetId', 'status'}:
@@ -559,7 +568,8 @@ def gate(root, manifest_path, reports_path, mode, expected=None, ref=None, run=N
         problem = None
         if not value: problem = 'missing'
         elif set(value) != set(base_report(name, identity)): problem = 'unexpected_report_fields'
-        elif value['schemaVersion'] != 1 or value['source'] != identity or value['run'] != run: problem = 'wrong_source_or_run'
+        elif type(value['schemaVersion']) is not int or value['schemaVersion'] != 1: problem = 'invalid_schema_version'
+        elif value['source'] != identity or value['run'] != run: problem = 'wrong_source_or_run'
         elif type(value['finishedAt']) is not int or type(value['startedAt']) is not int or not value['startedAt'] <= value['finishedAt'] <= now + 60 or now - value['startedAt'] > manifest['maxAgeSeconds']: problem = 'stale_or_invalid_time'
         elif value['status'] != 'passed' or value['cleanup'] != 'passed' or value['reason'] != 'complete':
             safe_reasons = {'qa_configuration_missing', 'matching_runner_unavailable', 'qa_runner_configuration_missing', 'disposable_qa_runner_required', 'approved_adapter_missing', 'unprotected_candidate_ref', 'source_trust_check_unavailable'}

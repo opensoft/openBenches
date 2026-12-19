@@ -21,7 +21,7 @@ def trusted_source(plan, fetch):
 def readiness(plan, runners, configured, blocked_reason=None):
     ready, blocked = [], []
     for suite in plan['external']:
-        matching = [r for r in runners if r.get('status') == 'online' and not r.get('busy') and
+        matching = [r for r in runners if r.get('status') == 'online' and r.get('busy') is False and
                     set(suite['labels']) <= {label['name'] for label in r.get('labels', [])}]
         if configured and matching: ready.append(suite)
         else:

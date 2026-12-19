@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONNECTION = 'wsl://Ubuntu'
 INVENTORY = (
     'pyBench\tinstalled\nflutterBench\tneeds setup\ncppBench\tneeds setup\n'
-    'rustBench\tneeds setup\ncloudBench\tneeds setup'
+    'cloudBench\tneeds setup'
 )
 
 
@@ -354,6 +354,19 @@ exec {shlex.quote(shutil.which('grep'))} "$@"
                 self.assertIn('inventory could not be verified', result.stderr)
                 self.assertEqual((self.widgets.read_bytes(), self.connections.read_bytes()), before)
                 self.assertFalse((self.config / '.openbenches-widget-sync.lock').exists())
+
+    def test_branch_inventory_syncs_without_removing_unlisted_widgets(self):
+        names = json.loads((ROOT / 'config/bench-config.json').read_text())['benches']
+        inventory = '\n'.join(name + '\t' + ('installed' if name == 'pyBench' else 'needs setup')
+                              for name in names)
+        legacy = widget({'cmd:initscript': 'exec /old/scripts/wave-container-shell.sh '
+                         '--workbenches-root /old --title rustBench rustBench'})
+        self.widgets.write_text(json.dumps({'rustBench': legacy}))
+        result = self.sync(TEST_INVENTORY=inventory)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        widgets = json.loads(self.widgets.read_text())
+        self.assertIn('pyBench', widgets)
+        self.assertEqual(widgets['rustBench'], legacy)
 
     def test_invalid_or_symlinked_settings_are_preserved(self):
         self.widgets.write_text('{"custom": 1, "custom": 2}')

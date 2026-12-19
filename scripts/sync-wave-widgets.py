@@ -11,7 +11,6 @@ BENCHES = {
     'pyBench': ('pyBench', 'py-bench'),
     'flutterBench': ('flutterBench', 'flutterBench'),
     'cppBench': ('C++Bench', 'C++Bench'),
-    'rustBench': ('rustBench', 'rustBench'),
     'cloudBench': ('cloudBench', 'cloudBench'),
 }
 

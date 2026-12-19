@@ -117,7 +117,7 @@ def edit(profile, data):
         print('E Email/name   G Connect GitHub   U Unlink GitHub')
         if company:
             print('C Company sign-in   S Local sign-out   I Import enrollment')
-            print('Y Company credential synchronization')
+            print('Y Company credential synchronization   P openProfiler')
         print('A AI accounts   B Back   Q Cancel')
         choice = ask('Action', 'b').lower()
         if choice == 'b':
@@ -150,6 +150,8 @@ def edit(profile, data):
                         profiles.save(data)
         elif choice == 'i' and company:
             enrollment(profile)
+        elif choice == 'p' and company:
+            company_catalog(profile)
         elif choice == 'y' and company:
             result = subprocess.run([sys.executable, str(HERE / 'setup-company-sync.py'), profile['id']])
             propagate_cancel(result.returncode)
@@ -299,6 +301,16 @@ def identity_menu(scope, identity, data):
         elif action == 'a': ai_accounts(scope, identity)
 
 
+def company_catalog(scope):
+    from openprofiler_catalog import onboard
+    if scope['id'] == 'personal':
+        raise ValueError('Select a company to import managed profiles.')
+    path = profiles.account_root(scope) / 'openprofiler.json'
+    if not path.is_file():
+        raise ValueError('Add the administrator-approved openProfiler connection at ' + str(path))
+    return onboard(path)
+
+
 def scope_menu(scope, data):
     from profile_tui import choose
     while True:
@@ -308,7 +320,7 @@ def scope_menu(scope, data):
             lambda item: [item['email'], f'{len(item["githubIds"])} linked GitHub accounts',
                           'Enter to edit identity and GitHub links.',
                           'Company sign-in is separate from GitHub.' if company else 'Your personal identities stay separate from companies.'],
-            'A Add identity  D Default' + ('  C Sign in  I Enrollment  Y Sync  S Sign out  E Rename' if company else ''))
+            'A Add identity  D Default' + ('  C Sign in  I Enrollment  P openProfiler  Y Sync  S Sign out  E Rename' if company else ''))
         if action == 'b': return
         if action == 'enter': identity_menu(scope, identity, data)
         elif action == 'a': identity_menu(scope, identity_form(scope, data), data)
@@ -318,6 +330,9 @@ def scope_menu(scope, data):
             profiles.add_company({'companies': [s for s in data['companies'] if s['id'] != scope['id']]}, name, scope['email'])
             scope['name'] = name; profiles.save(data)
         elif company and action == 'i': enrollment(scope)
+        elif company and action == 'p':
+            result = company_catalog(scope)
+            ask('Review conflicts before retrying. Press Enter' if result else 'Press Enter to return')
         elif company and action == 's': account(scope, ['--logout'])
         elif company and action == 'y':
             result = subprocess.run([sys.executable, str(HERE / 'setup-company-sync.py'), scope['id']])

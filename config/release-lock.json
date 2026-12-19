@@ -5,27 +5,27 @@
     {
       "path": "bioBenches/gentecBench",
       "url": "https://github.com/opensoft/gentecBench.git",
-      "commit": "c8006dac9486fc47e76349ddd235c53d696e6472"
+      "commit": "cbe6d6e4e2c6cb224c72a0a8e279b8cecf80e19d"
     },
     {
       "path": "bioBenches/simBench",
       "url": "https://github.com/opensoft/simBench.git",
-      "commit": "2bd8714705220e52760b6940a4ece77923452a6e"
+      "commit": "07775522ef39046fbc5c2a0fa285524f9d818cd6"
     },
     {
       "path": "devBenches/cppBench",
       "url": "https://github.com/opensoft/cppBench.git",
-      "commit": "dd7ff022b8429faac68985f62da80a415cec0731"
+      "commit": "a773a0cdad9ffd56272a7a55cbd0821b1f63f6b7"
     },
     {
       "path": "devBenches/dotNetBench",
       "url": "https://github.com/opensoft/dotNetBench.git",
-      "commit": "28aef2202f674d15de1e8559b6e841df9f853197"
+      "commit": "8f61850dda07ce18143e2cfe73fbf8e52ba8a423"
     },
     {
       "path": "devBenches/flutterBench",
       "url": "https://github.com/opensoft/flutterBench.git",
-      "commit": "6df93c965e7551c0da79a32262cea57651041c56"
+      "commit": "8483746d4b613448102068d14e9304dab135efda"
     },
     {
       "path": "devBenches/frappeBench",
@@ -35,22 +35,22 @@
     {
       "path": "devBenches/goBench",
       "url": "https://github.com/opensoft/goBench.git",
-      "commit": "93bd92351c3c55d71af04ec70a59b99fd6b84757"
+      "commit": "1a13f7d0697a5c80647b659284e6d5e7acfee32e"
     },
     {
       "path": "devBenches/javaBench",
       "url": "https://github.com/opensoft/javaBench.git",
-      "commit": "8c6aa973e7d27b55548a553ec401e429b1405426"
+      "commit": "9fc5022bf40b9e6f58b1dad2a42611042affe2a5"
     },
     {
       "path": "devBenches/pyBench",
       "url": "https://github.com/opensoft/pyBench.git",
-      "commit": "b105c4a0d2c2f3b8a5502347dc5fc5251d48db21"
+      "commit": "cbc4b2d857aec605a4d88a84aeb0f06532af5964"
     },
     {
       "path": "devBenches/rustBench",
       "url": "https://github.com/opensoft/rustBench.git",
-      "commit": "6dff138ba8cfc697f46a3fb646dc598640f87c0c"
+      "commit": "6385fbb6cda380156ae78e25474026d6db275527"
     },
     {
       "path": "sysBenches/365Bench",

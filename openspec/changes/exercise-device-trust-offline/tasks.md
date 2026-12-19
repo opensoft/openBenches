@@ -1,0 +1,1 @@
+- [x] Hand off #251 to specs/251-device-trust-offline/tasks.md.

@@ -1,0 +1,37 @@
+name: 1.7 offline release framework
+on:
+  pull_request:
+    branches: [release/1.7.0]
+    paths:
+      - .github/workflows/qa-17-offline.yml
+      - VERSION
+      - config/release-*.json
+      - devcontainer.test/**
+      - qa/framework_fixture/**
+      - qa/device_fixture/**
+      - scripts/release*
+      - scripts/sync-wave-widgets.*
+      - scripts/lib/windows-powershell.sh
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Plan the checked-out merge tree without starting suites
+        run: python3 -B scripts/release-validation.py plan --mode release --commit "$GITHUB_SHA" --ref release/1.7.0
+      - name: Exercise the evidence gate with temporary synthetic reports
+        run: python3 -I -B -m unittest discover -s qa/framework_fixture
+      - name: Test Wave against fake inventory and disposable settings
+        run: python3 -I -B devcontainer.test/test-wave-widget-sync.py
+      - name: Exercise device fixtures when present
+        run: |
+          if [[ -d qa/device_fixture ]]; then
+            python3 -I -B -m unittest discover -s qa/device_fixture
+          fi

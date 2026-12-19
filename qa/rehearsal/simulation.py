@@ -22,6 +22,24 @@ class Pins:
 
 
 @dataclass(frozen=True)
+class CleanupRequest:
+    attempt: str
+    pins: Pins
+    challenge: object
+
+
+@dataclass(frozen=True)
+class Observation:
+    request: CleanupRequest
+    observed_at: int
+    stopped: bool
+    access_removed: bool
+    credentials_removed: bool
+    runner_removed: bool
+    state_removed: bool
+
+
+@dataclass(frozen=True)
 class Checkpoint:
     attempt: str
     suite: str
@@ -37,6 +55,7 @@ class Station:
         self.used = set()
         self.phase = 'idle'
         self.checkpoint = None
+        self.cleanup_request = None
 
     def reserve(self, plan, pins, attempt, now, *, suitable, consent):
         if type(now) is not int or now < 0:
@@ -63,13 +82,15 @@ class Station:
     def _check(self, now):
         if (type(now) is not int or self.observed != self.pins
                 or not self.last_time <= now < self.deadline):
+            if type(now) is int:
+                self.last_time = max(self.last_time, now)
             self.abort()
             raise ValueError('expired or mismatched binding')
         self.last_time = now
 
     def _next(self, now):
         if not self.pending:
-            self.phase = 'cleanup'
+            self._request_cleanup()
         elif self.pending[0] in self.consent:
             self.phase = 'needs-operator'
             self.checkpoint = Checkpoint(self.attempt, self.pending[0], self.pins,
@@ -101,18 +122,41 @@ class Station:
         self.pending.pop(0)
         self._next(now)
 
-    def abort(self):
-        if self.phase == 'idle':
-            raise ValueError('no active job')
+    def poll(self, now, *, controller_alive):
+        """Fixture watchdog: an absent operator cannot leave a prompt pending forever."""
+        if self.phase in ('idle', 'cleanup'):
+            return
+        self._check(now)
+        if controller_alive is not True or (self.checkpoint and now >= self.checkpoint.expires):
+            self.abort()
+
+    def _request_cleanup(self):
+        # An opaque local challenge distinguishes stations and pre-cleanup readings.
+        self.cleanup_request = CleanupRequest(self.attempt, self.pins, object())
         self.checkpoint = None
         self.phase = 'cleanup'
 
-    def verify_cleanup(self, attempt, *, remaining, restored):
-        # A separate observer reports the allocation's remaining resources.
-        if self.phase != 'cleanup' or attempt != self.attempt:
+    def abort(self):
+        if self.phase == 'idle':
+            raise ValueError('no active job')
+        if self.phase != 'cleanup':
+            self._request_cleanup()
+
+    def verify_cleanup(self, report, now):
+        # Disposal is allowed after the work deadline, but not on stale readback.
+        if (self.phase != 'cleanup' or type(now) is not int or now < self.last_time
+                or type(report) is not Observation or report.request != self.cleanup_request):
             raise ValueError('unexpected cleanup receipt')
-        if restored is not True or remaining != []:
+        previous, self.last_time = self.last_time, now
+        fresh = (type(report.observed_at) is int and previous <= report.observed_at <= now
+                 and now - report.observed_at <= 60)
+        flags = (report.stopped, report.access_removed, report.credentials_removed,
+                 report.runner_removed, report.state_removed)
+        if not fresh or not all(flag is True for flag in flags):
+            # Never accept a second answer to a failed inspection challenge.
+            self._request_cleanup()
             raise ValueError('cleanup unverified')
+        self.cleanup_request = None
         self.phase = 'idle'
         return {'mode': 'simulation', 'releaseEligible': False,
                 'allSuitesSimulated': not self.pending and self.observed == self.pins,

@@ -11,3 +11,7 @@ release policy. Simulations SHALL NOT issue release evidence or start workers.
 #### Scenario: Failed recovery
 - **WHEN** consent expires or the controller disappears
 - **THEN** require independent cleanup before permitting another allocation
+
+#### Scenario: Stale readback
+- **WHEN** a previous worker or attempt reports a clean station, or only power is known
+- **THEN** keep the new allocation blocked until a fresh, matching observation accounts for all residue

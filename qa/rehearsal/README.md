@@ -22,7 +22,15 @@ hosted suites appear in the plan, not the worker queue. An exclusive reservation
 in one simulation instance covers boot, ordered results, consent checkpoints
 and cleanup. A missed deadline, operator refusal, pin drift or explicit abort
 requires disposal. A separate fixture observation must report no leftovers
-and a restored worker before the next attempt. The test with two Git commits
+and a restored worker before the next attempt. In this fixture the baseline
+is stopped. Polling models controller loss and unanswered prompts. The
+cleanup request binds the attempt, pins and a per-disposal in-memory challenge.
+The observer has to report power, temporary access, credentials, registration
+and disposable state within 60 simulated seconds of its reading. A failed
+inspection requires a new challenge and a new reading. This does
+not implement a durable watchdog or authenticate an observer.
+
+The test with two Git commits
 exercises the same policy for 1.6.2 and a synthetic 1.7.0.
 
 There is no dispatcher, durable lock, signing service, authenticated approval,

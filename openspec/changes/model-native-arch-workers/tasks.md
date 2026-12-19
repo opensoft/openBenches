@@ -1,0 +1,1 @@
+- [x] Hand implementation and verification to specs/348-arch-worker-contract/tasks.md (issue #348).

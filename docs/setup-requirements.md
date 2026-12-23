@@ -105,8 +105,16 @@ Start already approves that action, so setup does not ask the same question
 again; local sudo/password and access-configuration prompts still apply.
 Q cancels prerequisite setup.
 
-**Vault → Connect** signs you in to openBenches. If this workstation is not
-configured, ask your administrator for both values:
+**Vault → Connect** signs you in to openBenches. If your organization is
+already configured, setup goes straight to browser sign-in. Otherwise choose:
+
+1. **Opensoft (disabled)** — the shortcut is unavailable until the production
+   public client ID is verified. Selecting it explains why and asks again.
+2. **Another organization** — enter the two values from your administrator
+   described below.
+3. **Skip sign-in** (default) — press Enter or 3 to continue without an account.
+
+Press Q to cancel. For **Another organization**, enter:
 
 - **Realm HTTPS URL**: your organization's Keycloak sign-in URL. For example,
   Opensoft's realm is `https://keycloak.opensoft.one/realms/opensoft`.
@@ -202,7 +210,7 @@ Copy `config/account-provider.example.json` to
 `~/.config/workbenches/account-provider.json` (under `XDG_CONFIG_HOME` when set)
 and replace the example issuer/client ID. An organization may also supply
 `WORKBENCHES_ACCOUNT_ISSUER` and `WORKBENCHES_ACCOUNT_CLIENT_ID`. If settings are
-missing, optional account setup asks for them; Enter skips configuration.
+missing, choose **Another organization** to enter them or press Enter to skip.
 
 Connect opens the verification page in the browser and prefills the device
 code when the server supports it. A headless user opens the displayed URL and

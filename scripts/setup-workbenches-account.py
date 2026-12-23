@@ -203,6 +203,24 @@ def logout():
     return 0
 
 
+def wants_manual_sign_in():
+    print('Sign in to openBenches (optional)')
+    print()
+    print('  1. Opensoft (disabled)')
+    print('  2. Another organization')
+    print('  3. Skip sign-in')
+    print()
+    while True:
+        choice = prompt('Select [3] (Enter skips, Q cancels): ')
+        if choice == '2':
+            return True
+        if choice in ('', '3'):
+            return False
+        if choice == '1':
+            print('The Opensoft public client ID is not yet verified.')
+        print('Choose 2 or 3, or press Enter to skip.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -216,7 +234,10 @@ def main():
         return 0
     config = configuration()
     if config is None:
-        print('Sign in to openBenches with your organization (optional)')
+        if not wants_manual_sign_in():
+            print('Account setup skipped. Bench installation does not require an account.')
+            return 0
+        print()
         print('Ask your administrator for the Keycloak realm URL and public client ID.')
         print('Press Enter to skip sign-in. You can still install benches.')
         print()

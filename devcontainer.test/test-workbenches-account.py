@@ -39,11 +39,41 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(account.main(), 0)
         self.assertFalse(account.SESSION.exists())
 
+    def test_menu_skips_without_login_or_configuration(self):
+        for answers in ('\n', '3\n', '1\n3\n', 'invalid\n3\n'):
+            with (
+                self.subTest(answers=answers),
+                patch('sys.stdin', io.StringIO(answers)),
+                patch('sys.stdout', new_callable=io.StringIO) as output,
+                patch.object(account, 'request', side_effect=AssertionError('unexpected network')),
+            ):
+                self.assertEqual(account.main(), 0)
+                text = output.getvalue()
+                self.assertIn('1. Opensoft (disabled)', text)
+                self.assertIn('2. Another organization', text)
+                self.assertIn('3. Skip sign-in', text)
+                self.assertNotIn('Realm HTTPS URL', text)
+                self.assertIn('Account setup skipped', text)
+                if answers.startswith('1'):
+                    self.assertIn('not yet verified', text)
+                if answers.startswith('invalid'):
+                    self.assertIn('Choose 2 or 3', text)
+                self.assertFalse(account.CONFIG.exists())
+                self.assertFalse(account.SESSION.exists())
+                self.browser.assert_not_called()
+
+    def test_configured_account_bypasses_menu(self):
+        account.write_private(account.CONFIG, self.config)
+        with patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
+                patch.object(account, 'login', return_value=0) as login:
+            self.assertEqual(account.main(), 0)
+        login.assert_called_once_with(self.config)
+
     def test_account_examples_guide_input_but_are_never_defaults(self):
         for answers, show_client in (('\n', False), ('https://identity.example/realms/team\n\n', True)):
             with (
                 self.subTest(show_client=show_client),
-                patch('sys.stdin', io.StringIO(answers)),
+                patch('sys.stdin', io.StringIO('2\n' + answers)),
                 patch('sys.stdout', new_callable=io.StringIO) as output,
                 patch.object(account, 'request', side_effect=AssertionError('unexpected network')),
             ):
@@ -62,7 +92,7 @@ class AccountTests(unittest.TestCase):
                 self.browser.assert_not_called()
 
     def test_only_entered_account_settings_are_saved(self):
-        answers = ['https://identity.example/realms/team/', 'team-public']
+        answers = ['1', '2', 'https://identity.example/realms/team/', 'team-public']
         expected = {'issuer': 'https://identity.example/realms/team', 'clientId': 'team-public'}
         with patch('builtins.input', side_effect=answers), patch.object(account, 'login', return_value=0) as login:
             self.assertEqual(account.main(), 0)
@@ -174,10 +204,14 @@ class AccountTests(unittest.TestCase):
             self.assertEqual('offline_access' in request.call_args_list[1].args[1]['scope'], offline)
 
     def test_quit_does_not_write_provider_settings(self):
-        with patch('builtins.input', return_value='Q'), self.assertRaises(SystemExit) as error:
-            account.main()
-        self.assertEqual(error.exception.code, 130)
-        self.assertFalse(account.CONFIG.exists())
+        for answers in (['Q'], ['1', 'q'], ['2', 'Q'], ['2', self.config['issuer'], 'q']):
+            with self.subTest(answers=answers), patch('builtins.input', side_effect=answers):
+                with self.assertRaises(SystemExit) as error:
+                    account.main()
+                self.assertEqual(error.exception.code, 130)
+                self.assertFalse(account.CONFIG.exists())
+                self.assertFalse(account.SESSION.exists())
+                self.browser.assert_not_called()
 
 
 if __name__ == '__main__':

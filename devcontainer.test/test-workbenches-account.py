@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Optional organization login, private session storage, no real accounts."""
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -37,6 +38,36 @@ class AccountTests(unittest.TestCase):
             with patch('builtins.input', return_value=''):
                 self.assertEqual(account.main(), 0)
         self.assertFalse(account.SESSION.exists())
+
+    def test_account_examples_guide_input_but_are_never_defaults(self):
+        for answers, show_client in (('\n', False), ('https://identity.example/realms/team\n\n', True)):
+            with (
+                self.subTest(show_client=show_client),
+                patch('sys.stdin', io.StringIO(answers)),
+                patch('sys.stdout', new_callable=io.StringIO) as output,
+                patch.object(account, 'request', side_effect=AssertionError('unexpected network')),
+            ):
+                self.assertEqual(account.main(), 0)
+                text = output.getvalue()
+                self.assertIn('Sign in to openBenches', text)
+                self.assertIn('administrator', text)
+                self.assertLess(text.index('https://keycloak.opensoft.one/realms/opensoft'),
+                                text.index('Realm HTTPS URL (Enter skips, Q cancels)'))
+                self.assertEqual('Example only: example-org-cli' in text, show_client)
+                if show_client:
+                    self.assertLess(text.index('not a password or client secret'),
+                                    text.index('Public client ID (Enter skips, Q cancels)'))
+                self.assertFalse(account.CONFIG.exists())
+                self.assertFalse(account.SESSION.exists())
+                self.browser.assert_not_called()
+
+    def test_only_entered_account_settings_are_saved(self):
+        answers = ['https://identity.example/realms/team/', 'team-public']
+        expected = {'issuer': 'https://identity.example/realms/team', 'clientId': 'team-public'}
+        with patch('builtins.input', side_effect=answers), patch.object(account, 'login', return_value=0) as login:
+            self.assertEqual(account.main(), 0)
+        login.assert_called_once_with(expected)
+        self.assertEqual(json.loads(account.CONFIG.read_text()), expected)
 
     def test_login_polls_pending_and_slow_down_and_checks_identity(self):
         with patch.object(account, 'request', side_effect=[self.metadata, self.device, {'error': 'authorization_pending'}, {'error': 'slow_down'}, self.tokens, {'sub': 'fixture-user'}]) as request, patch.object(account.time, 'sleep') as sleep:

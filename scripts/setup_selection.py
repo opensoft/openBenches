@@ -59,7 +59,7 @@ def main():
         return 0 if sys.argv[3] in keys else 1
     elif command == 'review':
         labels = {'host_shell': 'Shell setup', 'workspace_repo': 'Org workspace',
-                  'ai_accounts': 'AI accounts', 'workbenches_account': 'workBenches account', 'codex_cli': 'Codex', 'claude_cli': 'Claude',
+                  'ai_accounts': 'AI accounts', 'workbenches_account': 'openBenches account', 'codex_cli': 'Codex', 'claude_cli': 'Claude',
                   'copilot_cli': 'Copilot', 'pi_cli': 'Pi', 'opencode_cli': 'OpenCode CLI',
                   'opencode_desktop': 'OpenCode Desktop'}
         for action, title in (('install', 'Installing'), ('update', 'Updating'), ('uninstall', 'Removing')):

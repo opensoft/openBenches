@@ -189,7 +189,7 @@ def login(config):
             session['refreshToken'] = tokens['refresh_token']
         with session_lock():
             write_private(SESSION, session)
-        print('workBenches account signed in. AI tokens and vault permissions are configured separately.')
+        print('Signed in to openBenches. AI tokens and vault permissions are configured separately.')
         return 0
     raise ValueError('Account approval timed out; rerun optional account setup to try again.')
 
@@ -199,7 +199,7 @@ def logout():
         raise ValueError('Account storage must not be a symlink.')
     with session_lock():
         SESSION.unlink(missing_ok=True)
-    print('Signed out of workBenches on this workstation.')
+    print('Signed out of openBenches on this workstation.')
     return 0
 
 
@@ -216,11 +216,20 @@ def main():
         return 0
     config = configuration()
     if config is None:
-        print('Optional workBenches account: your organization must provide its Keycloak realm URL and public client ID.')
+        print('Sign in to openBenches with your organization (optional)')
+        print('Ask your administrator for the Keycloak realm URL and public client ID.')
+        print('Press Enter to skip sign-in. You can still install benches.')
+        print()
+        print('Organization sign-in URL (Keycloak realm)')
+        print('Opensoft example: https://keycloak.opensoft.one/realms/opensoft')
         issuer = prompt('Realm HTTPS URL (Enter skips, Q cancels): ')
         if not issuer:
             print('Account setup skipped. Bench installation does not require an account.')
             return 0
+        print()
+        print('The public client ID identifies openBenches, not your user account.')
+        print('Example only: example-org-cli')
+        print('Use the ID from your administrator, not a password or client secret.')
         client = prompt('Public client ID (Enter skips, Q cancels): ')
         if not client:
             print('Account setup skipped.')

@@ -104,11 +104,24 @@ Docker/Tools dependencies before starting Vault. Selecting Docker Install or
 Start already approves that action, so setup does not ask the same question
 again; local sudo/password and access-configuration prompts still apply.
 Q cancels prerequisite setup.
+
+**Vault → Connect** signs you in to openBenches. If this workstation is not
+configured, ask your administrator for both values:
+
+- **Realm HTTPS URL**: your organization's Keycloak sign-in URL. For example,
+  Opensoft's realm is `https://keycloak.opensoft.one/realms/opensoft`.
+- **Public client ID**: the ID your organization registered for openBenches.
+  `example-org-cli` is a fictional example, not an Opensoft client ID.
+  Never enter a password or client secret here.
+
+Neither example is a default. Press Enter at either prompt to skip without
+saving settings. You can install benches without signing in.
+
 Connect opens the configured Keycloak browser approval page, prefilling the
 device code when supported. The URL/code remain visible for a headless machine.
 Canceling Connect returns to the TUI with queued changes preserved. Signed in
 reflects the account session, separately from Vault container health. Sign out
-removes the local workBenches session; it does not sign out the browser's Microsoft
+removes the local openBenches session; it does not sign out the browser's Microsoft
 account. Keycloak must be federated with the organization Microsoft tenant to
 provide Microsoft sign-in. Provider-vault authorization remains separate.
 
@@ -118,7 +131,7 @@ It includes three optional entries:
   (including Vaultwarden servers), and 1Password. Space creates/starts it now;
   recovery also starts it when needed. It is not a vault server.
 
-- **workBenches account**: Keycloak browser sign-in or registration when the
+- **openBenches account**: Keycloak browser sign-in or registration when the
   organization's realm allows it. An account is not required to install benches.
 - **AI accounts**: existing profile setup, direct provider sign-in, or credential
   recovery from a supported vault; this can be configured later.
@@ -175,10 +188,9 @@ can also be overridden with `WORKBENCHES_TOOLS_*`, `WORKBENCHES_VAULT_*`, and
 
 ## Organization Keycloak configuration
 
-The initial deployment is the OpenSoft tenant's QA subscription; production
-Keycloak will be configured later. Keep deployment URLs in organization-provided
-configuration. Changing the issuer/client ID invalidates the local signed-in
-status and requires approval against the new deployment.
+Use the configuration provided by your organization for the intended
+environment. Changing the issuer or client ID invalidates the local sign-in
+and requires approval against the new deployment.
 
 An administrator must provide a reachable HTTPS realm and a public client with
 OAuth 2 device authorization enabled. Enable realm user registration if users

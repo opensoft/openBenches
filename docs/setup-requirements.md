@@ -105,8 +105,7 @@ Start already approves that action, so setup does not ask the same question
 again; local sudo/password and access-configuration prompts still apply.
 Q cancels prerequisite setup.
 
-**Vault → Connect** signs you in to openBenches. If your organization is
-already configured, setup goes straight to browser sign-in. Otherwise choose:
+**Vault → Connect** signs you in to openBenches. On first use, choose:
 
 1. **Opensoft (disabled)** — the shortcut is unavailable until the production
    public client ID is verified. Selecting it explains why and asks again.
@@ -122,8 +121,21 @@ Press Q to cancel. For **Another organization**, enter:
   `example-org-cli` is a fictional example, not an Opensoft client ID.
   Never enter a password or client secret here.
 
-Neither example is a default. Press Enter at either prompt to skip without
+Neither example is a default. Press Enter at either field to skip without
 saving settings. You can install benches without signing in.
+
+**Correct a saved realm or client ID:** In an interactive terminal, select
+**Vault → Connect** and press **E** before signing in. Enter both corrected
+values. Pressing Enter at the first saved-settings prompt instead uses the
+current settings. **Q** cancels. If setup reports invalid settings, choose
+**Another organization** to replace them.
+
+Setup saves manually entered settings only after browser approval and identity
+verification. A failed, skipped, or cancelled attempt keeps the previous
+settings and session. If the first attempt fails, Connect shows the menu again.
+Noninteractive callers reuse existing settings without an edit prompt.
+Change environment overrides at their source. For company settings tied to a
+broker or organization ID, use **Profiles → Import enrollment** instead.
 
 Connect opens the configured Keycloak browser approval page, prefilling the
 device code when supported. The URL/code remain visible for a headless machine.

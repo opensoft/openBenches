@@ -62,12 +62,20 @@ class AccountTests(unittest.TestCase):
                 self.assertFalse(account.SESSION.exists())
                 self.browser.assert_not_called()
 
-    def test_configured_account_bypasses_menu(self):
+    def test_preview_without_a_settings_directory_can_still_skip(self):
+        with patch.object(account, 'CONFIG', Path(os.devnull) / 'account-provider.json'):
+            self.connect(['1', '3']).assert_not_called()
+        self.assertFalse(account.SESSION.exists())
+
+    def test_noninteractive_configured_account_bypasses_menu(self):
         account.write_private(account.CONFIG, self.config)
-        with patch('builtins.input', side_effect=AssertionError('unexpected prompt')), \
-                patch.object(account, 'login', return_value=0) as login:
+        with (
+            patch('sys.stdin.isatty', return_value=False),
+            patch('builtins.input', side_effect=AssertionError('unexpected prompt')),
+            patch.object(account, 'login', return_value=0) as login,
+        ):
             self.assertEqual(account.main(), 0)
-        login.assert_called_once_with(self.config)
+        login.assert_called_once_with(self.config, previous=account.CONFIG.read_bytes())
 
     def test_account_examples_guide_input_but_are_never_defaults(self):
         for answers, show_client in (('\n', False), ('https://identity.example/realms/team\n\n', True)):
@@ -91,13 +99,110 @@ class AccountTests(unittest.TestCase):
                 self.assertFalse(account.SESSION.exists())
                 self.browser.assert_not_called()
 
-    def test_only_entered_account_settings_are_saved(self):
-        answers = ['1', '2', 'https://identity.example/realms/team/', 'team-public']
-        expected = {'issuer': 'https://identity.example/realms/team', 'clientId': 'team-public'}
-        with patch('builtins.input', side_effect=answers), patch.object(account, 'login', return_value=0) as login:
+    def connect(self, answers, responses=()):
+        with (
+            patch('sys.stdin.isatty', return_value=True),
+            patch('builtins.input', side_effect=answers),
+            patch.object(account, 'request', side_effect=responses) as request,
+            patch.object(account.time, 'sleep'),
+        ):
             self.assertEqual(account.main(), 0)
-        login.assert_called_once_with(expected)
-        self.assertEqual(json.loads(account.CONFIG.read_text()), expected)
+            return request
+
+    def test_rejected_client_does_not_trap_next_connect(self):
+        with self.assertRaisesRegex(ValueError, 'invalid client'):
+            self.connect(['2', self.config['issuer'], 'example-org-cli'],
+                         [self.metadata, ValueError('invalid client')])
+        self.assertFalse(account.CONFIG.exists())
+        self.assertFalse(account.SESSION.exists())
+        self.browser.assert_not_called()
+        answers = ['1', '2', self.config['issuer'] + '/', self.config['clientId']]
+        self.connect(answers, [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}])
+        self.assertEqual(json.loads(account.CONFIG.read_text()), self.config)
+        self.assertEqual(account.CONFIG.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(account.status(), 'signed in')
+
+    def test_saved_settings_can_be_corrected_before_any_network_call(self):
+        account.write_private(account.CONFIG, {'issuer': 'https://old.example', 'clientId': 'bad'})
+        request = self.connect(['E', self.config['issuer'], self.config['clientId']],
+                               [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}])
+        self.assertEqual(request.call_args_list[0].args[0],
+                         self.config['issuer'] + '/.well-known/openid-configuration')
+        self.assertEqual(account.configuration(), self.config)
+        self.assertEqual(account.status(), 'signed in')
+
+    def test_failed_or_skipped_edit_preserves_existing_settings_and_session(self):
+        account.write_private(account.CONFIG, self.config)
+        account.write_private(account.SESSION, {'subject': 'original'})
+        before = account.CONFIG.read_bytes(), account.SESSION.read_bytes()
+        for answers in (['e', ''], ['e', self.config['issuer'], '']):
+            self.connect(answers).assert_not_called()
+        with self.assertRaises(SystemExit) as cancelled:
+            self.connect(['E', 'q'])
+        self.assertEqual(cancelled.exception.code, 130)
+        for response in ({'error': 'access_denied'}, {'error': 'expired_token'}, KeyboardInterrupt()):
+            with self.subTest(response=response), self.assertRaises((ValueError, KeyboardInterrupt)):
+                self.connect(['e', self.config['issuer'], 'replacement'],
+                             [self.metadata, self.device, response])
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            self.connect(['e', self.config['issuer'], 'replacement'],
+                         [self.metadata, self.device, self.tokens, {}])
+        self.assertEqual((account.CONFIG.read_bytes(), account.SESSION.read_bytes()), before)
+
+    def test_enter_uses_saved_settings_and_invalid_json_can_be_replaced(self):
+        account.CONFIG.write_text('{broken')
+        success = [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}]
+        self.connect(['2', self.config['issuer'], self.config['clientId']], success)
+        self.assertEqual(account.configuration(), self.config)
+        self.connect(['bad choice', ''], success)
+        self.assertEqual(account.status(), 'signed in')
+
+    def test_managed_settings_stay_out_of_manual_edit_flow(self):
+        success = [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}]
+        with patch.dict(os.environ, WORKBENCHES_ACCOUNT_ISSUER=self.config['issuer'],
+                        WORKBENCHES_ACCOUNT_CLIENT_ID=self.config['clientId']):
+            self.connect([], success)
+            self.assertFalse(account.CONFIG.exists())
+        imported = dict(self.config, organizationId='fixture', credentialBrokerUrl='https://broker.example')
+        account.write_private(account.CONFIG, imported)
+        self.connect([], success)
+        self.assertEqual(json.loads(account.CONFIG.read_text()), imported)
+
+    def test_invalid_session_never_commits_new_settings(self):
+        for tokens in (dict(self.tokens, access_token=''), dict(self.tokens, expires_in=0)):
+            with self.subTest(tokens=tokens), self.assertRaises(ValueError):
+                self.connect(['2', self.config['issuer'], self.config['clientId']],
+                             [self.metadata, self.device, tokens, {'sub': 'fixture-user'}])
+            self.assertFalse(account.CONFIG.exists())
+            self.assertFalse(account.SESSION.exists())
+
+    def test_settings_changed_during_approval_are_not_overwritten(self):
+        other = dict(self.config, clientId='other-client')
+        with patch.object(account.webbrowser, 'open', side_effect=lambda *_args, **_kwargs:
+                          account.write_private(account.CONFIG, other)):
+            with self.assertRaisesRegex(ValueError, 'changed during sign-in'):
+                self.connect(['2', self.config['issuer'], self.config['clientId']],
+                             [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}])
+        self.assertEqual(account.configuration(), other)
+        self.assertFalse(account.SESSION.exists())
+
+    def test_session_write_failure_rolls_back_provider(self):
+        original = account.write_private
+
+        def fail_session(path, data):
+            if path == account.SESSION:
+                raise OSError('failed to save session')
+            original(path, data)
+
+        for old in (None, dict(self.config, clientId='old')):
+            if old:
+                original(account.CONFIG, old)
+            with self.subTest(old=old), patch.object(account, 'write_private', side_effect=fail_session):
+                with self.assertRaisesRegex(OSError, 'failed to save session'):
+                    self.connect(['e' if old else '2', self.config['issuer'], self.config['clientId']],
+                                 [self.metadata, self.device, self.tokens, {'sub': 'fixture-user'}])
+                self.assertEqual(account.configuration(), old)
+                self.assertFalse(account.SESSION.exists())
 
     def test_login_polls_pending_and_slow_down_and_checks_identity(self):
         with patch.object(account, 'request', side_effect=[self.metadata, self.device, {'error': 'authorization_pending'}, {'error': 'slow_down'}, self.tokens, {'sub': 'fixture-user'}]) as request, patch.object(account.time, 'sleep') as sleep:

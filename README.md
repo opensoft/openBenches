@@ -196,7 +196,7 @@ setup.sh
   ├── Selected bench dependencies: shared commands → Layer 0 → family Layer 1
   ├── Install/update selected components
   ├── Optional Shell setup / Org workspace
-  ├── Optional workBenches account: organization Keycloak browser approval
+  ├── Optional openBenches account: sign in with your organization in a browser
   ├── Optional AI accounts: profiles, direct login or confirmed vault recovery
   └── Summary + authentication pending where applicable + log path
 ```

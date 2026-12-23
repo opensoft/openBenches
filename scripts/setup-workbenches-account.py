@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 import tempfile
 import time
 import urllib.error
@@ -59,14 +60,18 @@ def request(endpoint, fields=None, bearer=None):
 
 
 def write_private(path, data):
+    replace_private(path, json.dumps(data).encode())
+
+
+def replace_private(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Refuse symlink destinations; replace files atomically with private mode.
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError('Account storage must not be a symlink.')
-    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as stream:
+    with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            json.dump(data, stream)
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
             os.replace(temporary, path)
@@ -86,16 +91,38 @@ def session_lock():
         yield
 
 
-def configuration():
-    data = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-    issuer = os.environ.get('WORKBENCHES_ACCOUNT_ISSUER', data.get('issuer', '')).rstrip('/')
+def provider_bytes():
+    if CONFIG.is_symlink() or CONFIG.parent.is_symlink():
+        raise OSError('Account storage must not be a symlink.')
+    try:
+        return CONFIG.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def resolve_provider(data):
+    issuer = os.environ.get('WORKBENCHES_ACCOUNT_ISSUER', data.get('issuer', ''))
     client = os.environ.get('WORKBENCHES_ACCOUNT_CLIENT_ID', data.get('clientId', ''))
     if not issuer or not client:
         return None
+    if not isinstance(issuer, str):
+        raise ValueError('Invalid Keycloak realm.')
+    issuer = issuer.rstrip('/')
     url(issuer)
     if urllib.parse.urlsplit(issuer).query or not isinstance(client, str) or not client.strip():
         raise ValueError('Invalid Keycloak account configuration.')
     return {'issuer': issuer, 'clientId': client}
+
+
+def parse_provider(raw):
+    data = json.loads(raw) if raw is not None else {}
+    if not isinstance(data, dict):
+        raise ValueError('Invalid Keycloak settings.')
+    return data
+
+
+def configuration():
+    return resolve_provider(parse_provider(provider_bytes()))
 
 
 def status():
@@ -121,7 +148,27 @@ def prompt(message):
     return answer
 
 
-def login(config):
+def save_login(session, config, previous):
+    # Only commit an edit after browser approval and userinfo verification.
+    with session_lock():
+        if provider_bytes() != previous:
+            raise ValueError('Account settings changed during sign-in.')
+        if config is None:
+            write_private(SESSION, session)
+            return
+        write_private(CONFIG, config)
+        try:
+            write_private(SESSION, session)
+        except BaseException:
+            # Restore the exact previous settings if saving the session fails.
+            if previous is None:
+                CONFIG.unlink(missing_ok=True)
+            else:
+                replace_private(CONFIG, previous)
+            raise
+
+
+def login(config, *, previous=None, save_settings=False):
     issuer = config['issuer']
     metadata = request(issuer + '/.well-known/openid-configuration')
     if metadata.get('issuer') != issuer:
@@ -169,6 +216,8 @@ def login(config):
         if error:
             raise ValueError('Account approval was declined or expired; sign-in remains optional.')
         token = tokens['access_token']
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError('The account server did not issue an access token.')
         user = request(endpoints['userinfo_endpoint'], bearer=token)
         if not isinstance(user.get('sub'), str) or not user['sub']:
             raise ValueError('The account server did not confirm a user identity.')
@@ -187,9 +236,8 @@ def login(config):
                 pass
         if offline and isinstance(tokens.get('refresh_token'), str):
             session['refreshToken'] = tokens['refresh_token']
-        with session_lock():
-            write_private(SESSION, session)
-        print('workBenches account signed in. AI tokens and vault permissions are configured separately.')
+        save_login(session, config if save_settings else None, previous)
+        print('Signed in to openBenches. AI tokens and vault permissions are configured separately.')
         return 0
     raise ValueError('Account approval timed out; rerun optional account setup to try again.')
 
@@ -199,8 +247,83 @@ def logout():
         raise ValueError('Account storage must not be a symlink.')
     with session_lock():
         SESSION.unlink(missing_ok=True)
-    print('Signed out of workBenches on this workstation.')
+    print('Signed out of openBenches on this workstation.')
     return 0
+
+
+def wants_manual_sign_in():
+    print('Sign in to openBenches (optional)')
+    print()
+    print('  1. Opensoft (disabled)')
+    print('  2. Another organization')
+    print('  3. Skip sign-in')
+    print()
+    while True:
+        choice = prompt('Select [3] (Enter skips, Q cancels): ')
+        if choice == '2':
+            return True
+        if choice in ('', '3'):
+            return False
+        if choice == '1':
+            print('The Opensoft public client ID is not yet verified.')
+        print('Choose 2 or 3, or press Enter to skip.')
+
+
+def edit_saved_settings():
+    while True:
+        answer = prompt('Enter to sign in with saved settings, E to edit, Q to cancel: ')
+        if not answer:
+            return False
+        if answer.lower() == 'e':
+            return True
+        print('Press Enter, E, or Q.')
+
+
+def saved_provider(previous):
+    """Return (saved settings, managed externally) without contacting the issuer."""
+    managed = 'WORKBENCHES_ACCOUNT_ISSUER' in os.environ or 'WORKBENCHES_ACCOUNT_CLIENT_ID' in os.environ
+    try:
+        data = parse_provider(previous)
+    except ValueError:
+        if managed:
+            raise
+        data = {}
+    enrolled = 'credentialBrokerUrl' in data or 'organizationId' in data
+    if managed or enrolled:
+        if managed:
+            print('To change sign-in settings, update or unset the account environment variables.')
+        else:
+            print('To change these company settings, use Import enrollment in Profiles.')
+        config = resolve_provider(data)
+        if not config:
+            raise ValueError('Incomplete organization settings.')
+        return config, True
+
+    try:
+        config = resolve_provider(data)
+    except ValueError:
+        config = None
+    return config, False
+
+
+def manual_settings():
+    print()
+    print('Ask your administrator for the Keycloak realm URL and public client ID.')
+    print('Settings are saved only after sign-in succeeds. Press Enter to skip.')
+    print()
+    print('Organization sign-in URL (Keycloak realm)')
+    print('Opensoft example: https://keycloak.opensoft.one/realms/opensoft')
+    issuer = prompt('Realm HTTPS URL (Enter skips, Q cancels): ')
+    if not issuer:
+        return None
+    print()
+    print('The public client ID identifies openBenches, not your user account.')
+    print('Example only: example-org-cli')
+    print('Use the ID from your administrator, not a password or client secret.')
+    client = prompt('Public client ID (Enter skips, Q cancels): ')
+    if not client:
+        return None
+    return resolve_provider({'issuer': issuer, 'clientId': client})
 
 
 def main():
@@ -214,22 +337,22 @@ def main():
     if args.status:
         print(status())
         return 0
-    config = configuration()
-    if config is None:
-        print('Optional workBenches account: your organization must provide its Keycloak realm URL and public client ID.')
-        issuer = prompt('Realm HTTPS URL (Enter skips, Q cancels): ')
-        if not issuer:
+    previous = provider_bytes()
+    config, managed = saved_provider(previous)
+    if config:
+        if managed or not sys.stdin.isatty() or not edit_saved_settings():
+            return login(config, previous=previous)
+    else:
+        if previous is not None:
+            print('Saved settings are incomplete or invalid. Enter them again to correct them.')
+        if not wants_manual_sign_in():
             print('Account setup skipped. Bench installation does not require an account.')
             return 0
-        client = prompt('Public client ID (Enter skips, Q cancels): ')
-        if not client:
-            print('Account setup skipped.')
-            return 0
-        config = {'issuer': url(issuer.rstrip('/')), 'clientId': client}
-        if urllib.parse.urlsplit(config['issuer']).query:
-            raise ValueError('Realm URL must not contain a query.')
-        write_private(CONFIG, config)
-    return login(config)
+    config = manual_settings()
+    if config is None:
+        print('Account setup skipped.')
+        return 0
+    return login(config, previous=previous, save_settings=True)
 
 
 def terminate(*_):

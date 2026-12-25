@@ -53,9 +53,24 @@ Each contributor MUST have read access only to secrets in their grant. A catalog
 - **WHEN** a contributor adds another person's secret to the local mapping
 - **THEN** Azure denies the read and no credential is installed
 
+### Requirement: Vault details access is separate and minimal
+Contributors MUST receive vault-level access through a role whose only permission is reading the vault resource's details. The role MUST NOT allow listing or reading secrets, keys or certificates, or changing the vault. Setup MUST NOT create or assign roles.
+
+#### Scenario: Contributor has both permissions
+- **WHEN** a contributor has the vault-details role and read access to one granted secret
+- **THEN** the existing vault check passes and that secret can be restored
+
+#### Scenario: Contributor has only the vault-details role
+- **WHEN** a contributor without secret-level access tries to list or read a secret
+- **THEN** Azure denies the request
+
+#### Scenario: Vault-details role is missing
+- **WHEN** the vault check is denied before any secret is requested
+- **THEN** setup reports missing vault access, explains whom to ask and changes no credentials
+
 ### Requirement: Access removal covers downloaded credentials
 Administrator guidance MUST require removal of the grant and Azure access, and revocation or replacement of any provider login the contributor downloaded.
 
 #### Scenario: Contributor leaves
 - **WHEN** an administrator removes a contributor
-- **THEN** the removal is complete only after catalog access, vault access and the provider login are all addressed
+- **THEN** the removal is complete only after catalog access, contributors group membership, secret-level access and the provider login are all addressed

@@ -35,7 +35,20 @@ Readers of the catalog can see every listed profile and grant. Those fields are 
 
 The grant decides what setup displays and requests. It is not a security boundary, because a user can edit local files. Each contributor therefore receives read access to individual secrets, not to the whole vault.
 
-Whether the current restore's subscription check works for a user with secret-level access only is unverified. This must be tested before implementation is accepted. If it fails, change the check without granting broader secret access.
+Before reading a secret, the current restore runs `az keyvault show` to confirm that the vault is in the approved subscription. That needs the management action `Microsoft.KeyVault/vaults/read`. The built-in **Key Vault Secrets User** role has no management actions, so a user with only secret-level access would be stopped at this check.
+
+Contributors therefore receive two separate permissions:
+
+| Permission | Scope | Assigned to |
+| --- | --- | --- |
+| Custom role with the single action `Microsoft.KeyVault/vaults/read` and no data actions | The vault | Contributors group |
+| Built-in **Key Vault Secrets User** | Each granted secret | The individual contributor |
+
+The custom role shows vault settings. It cannot list or read secrets. The existing vault check stays unchanged.
+
+Alternative: remove the vault check. Rejected because it weakens a requirement of `key-vault-profile-restore`. Alternative: the built-in **Key Vault Reader** role. Rejected because it exposes metadata for every secret, including names.
+
+The need for the role comes from the restore code and Azure role definitions. The pilot must confirm it with a real contributor account.
 
 ### 3. Bind grants to the GitHub numeric user ID
 
@@ -82,7 +95,7 @@ Setup shows providers, profile names and which local credentials already exist. 
 ## Migration Plan
 
 1. Reconcile and review the registry mapping.
-2. Create the private catalog and one pilot grant with matching secret-level access.
+2. Create the private catalog, the vault-details role, the contributors group and one pilot grant with matching secret-level access.
 3. Implement and test with synthetic data.
 4. Complete one attended pilot with a non-administrator.
 5. Add remaining contributors.
@@ -91,5 +104,4 @@ To roll back, remove the route. Existing manual recovery and restored credential
 
 ## Open Questions
 
-- Does secret-level access satisfy the current subscription check? Owner: implementation.
 - Which contributor will run the pilot? Owner: release owner.

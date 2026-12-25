@@ -8,7 +8,9 @@
 
 - [ ] 2.1 Reconcile the tenant registry mapping and approve or exclude every unmatched entry.
 - [ ] 2.2 Publish and validate the first private catalog from a reviewed registry commit.
-- [ ] 2.3 Confirm the pilot can read only their own secrets and that the restore workflow accepts that access level.
+- [ ] 2.3 Administrator reviews and creates the vault-details role with only `Microsoft.KeyVault/vaults/read`, then assigns it to a contributors group on the vault.
+- [ ] 2.4 Administrator assigns the pilot **Key Vault Secrets User** on their granted secrets only.
+- [ ] 2.5 With the pilot's account, confirm that the vault check passes, a granted secret restores, and listing secrets or reading another person's secret is denied.
 
 ## 3. Acceptance
 

@@ -30,7 +30,7 @@ None. This change builds on `key-vault-profile-restore` from the `govern-ai-cred
 - openBenches: AI account route selection, profile composition, recovery filtering, tests and setup documentation.
 - Private catalog repository: new, metadata only. It is published from the tenant registry, which stays the source of truth.
 - Tenant registry: the approved mapping must be reconciled before the first catalog is published.
-- Azure: administrators assign secret-level read access. Setup never creates or changes access.
+- Azure: administrators create one custom role that reads vault details only, assign it to a contributors group, and assign secret-level read access per person. Setup never creates or changes access.
 - Related issues: supports [#225](https://github.com/opensoft/openBenches/issues/225) and covers the Opensoft Key Vault path of [#227](https://github.com/opensoft/openBenches/issues/227). File, cloud-drive and other-company imports in #227 remain separate.
 
 ## Non-Goals

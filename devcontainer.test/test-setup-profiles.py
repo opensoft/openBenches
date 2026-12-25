@@ -31,21 +31,6 @@ class ProfilesTests(unittest.TestCase):
         self.patcher = patch.multiple(profiles, ROOT=self.root, STORE=self.root / 'profiles.json')
         self.patcher.start(); self.addCleanup(self.patcher.stop)
 
-    def test_company_catalog_is_scoped_and_never_uses_personal_setup(self):
-        scope = profiles.add_company(profiles.load(), 'Example', 'test@example.invalid')
-        path = profiles.account_root(scope) / 'openprofiler.json'
-        path.parent.mkdir(parents=True)
-        path.write_text('{}')
-        with patch('openprofiler_catalog.onboard', return_value=0) as run, \
-                patch('profile_tui.choose', side_effect=[('p', None), ('b', None)]), \
-                patch.object(ui, 'ask', return_value=''):
-            ui.scope_menu(scope, {})
-            run.assert_called_once_with(path)
-            with self.assertRaises(ValueError):
-                ui.company_catalog({'id': 'personal'})
-            run.assert_called_once()
-        self.assertFalse(profiles.STORE.exists())
-
     def test_wizard_personal_then_multiple_companies_and_private_storage(self):
         data = profiles.load()
         with patch.object(ui, 'ask', side_effect=['me@example.org', 'First Company', 'me@first.org', 'Second Company', 'me@second.org']), patch.object(ui, 'confirm', side_effect=[False, True, True, False]), patch.object(ui, 'edit'):

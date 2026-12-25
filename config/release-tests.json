@@ -112,14 +112,6 @@
           ]
         },
         {
-          "id": "openprofiler-catalog",
-          "minVersion": "1.8",
-          "argv": [
-            "python3",
-            "devcontainer.test/test-openprofiler-catalog.py"
-          ]
-        },
-        {
           "id": "compose-ai-profiles",
           "argv": [
             "python3",

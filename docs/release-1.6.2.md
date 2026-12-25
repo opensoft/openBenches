@@ -32,13 +32,6 @@
   that path at startup: pyBench, cppBench, goBench, javaBench, rustBench,
   dotNetBench, flutterBench, gentecBench and simBench. An existing container
   gets the fix when it is recreated from the updated source.
-- Profiles can import company profile metadata through openProfiler. Choose a
-  company and press **P**, or run `compose-ai-profiles.py --openprofiler`. This
-  is optional and needs a connection, access token and helper approved by a
-  company administrator. Setup previews the selection and asks before writing.
-  Import does not deliver credentials, grant provider access or switch a
-  running session. See
-  [the import guide](https://github.com/opensoft/openBenches/blob/v1.6.2/docs/openprofiler-catalog.md).
 
 The release also includes the fixes already on main for Tools SSH-agent
 handling, bench-home links, Wave shortcuts, public bench source compatibility,
@@ -60,10 +53,6 @@ the release itself.
   log reports the conflict, and the existing path is left alone. Copy out
   anything you need from that path before recreating the container, because
   recreating it discards files stored only inside the container.
-- openProfiler import runs on Linux and WSL only. It has been tested offline
-  with synthetic identities. Live testing with two companies is still pending
-  and is tracked with the 1.8 integration in
-  [#228](https://github.com/opensoft/openBenches/issues/228).
 
 ## Install after publication
 

@@ -3,9 +3,8 @@
 This maintenance release improves native Docker setup on Ubuntu in WSL,
 adds optional Windows-to-WSL Docker access over SSH, explains blocked choices
 in setup, and recovers recognized stopped bench snapshots without modifying
-their containers or rollback images. It also repairs missing snapshot records,
-keeps linked Git worktrees usable after bench recreation, and adds optional
-company profile import through openProfiler.
+their containers or rollback images. It also repairs missing snapshot records
+and keeps linked Git worktrees usable after bench recreation.
 
 See [the 1.6.2 release notes](docs/release-1.6.2.md) for the changes, install
 command, and qualification requirements. The previous release remains

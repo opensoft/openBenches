@@ -209,6 +209,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     bash /tmp/install-ai-clis.sh \
     && rm /tmp/install-ai-clis.sh /tmp/ai-cli-contract.sh /tmp/ai-cli-install-helpers.sh
 
+# Root can follow a private launcher even when the bench account cannot.
+USER 1000:1000
+RUN HOME=/tmp grok --version
+USER root
+
 # Provider-specific multi-account launchers. Credential profiles are host state
 # mounted under provider-specific profile roots; only launchers belong in the
 # image.

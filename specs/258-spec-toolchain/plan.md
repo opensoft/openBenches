@@ -1,0 +1,2 @@
+# Implementation plan
+Enforce exact versions and executable checks in the Layer 1a Dockerfile. Rebuild it, then the installed Python and .NET images and their personalized layers without cache. Check versions as the bench user. Preserve original images, mounts and skill backups. Compare strict factory validation with the current pin on the same source snapshot. Record discrepancies before considering any pin change.

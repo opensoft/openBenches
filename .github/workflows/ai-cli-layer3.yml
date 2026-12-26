@@ -8,7 +8,11 @@ on:
       - base-image/ai-cli-contract.sh
       - base-image/ai-cli-install-helpers.sh
       - base-image/install-ai-clis.sh
+      - devBenches/base-image/Dockerfile
       - devBenches/base-image/install-ai-clis.sh
+      - devBenches/devcontainer.test/test-spec-toolchain.sh
+      - devcontainer.test/test-grok-install.sh
+      - devcontainer.test/test-spec-tool-pins.sh
       - devcontainer.test/test-ai-cli-install-summary.sh
       - devcontainer.test/test-ensure-layer3-freshness.sh
       - devcontainer.test/test-layer3-codex-version.sh
@@ -23,7 +27,11 @@ on:
       - base-image/ai-cli-contract.sh
       - base-image/ai-cli-install-helpers.sh
       - base-image/install-ai-clis.sh
+      - devBenches/base-image/Dockerfile
       - devBenches/base-image/install-ai-clis.sh
+      - devBenches/devcontainer.test/test-spec-toolchain.sh
+      - devcontainer.test/test-grok-install.sh
+      - devcontainer.test/test-spec-tool-pins.sh
       - devcontainer.test/test-ai-cli-install-summary.sh
       - devcontainer.test/test-ensure-layer3-freshness.sh
       - devcontainer.test/test-layer3-codex-version.sh
@@ -47,6 +55,8 @@ jobs:
       - name: Run AI CLI and Layer 3 regression suites
         run: |
           bash devcontainer.test/test-ai-cli-install-summary.sh
+          bash devcontainer.test/test-grok-install.sh
+          bash devcontainer.test/test-spec-tool-pins.sh
           bash devcontainer.test/test-layer3-codex-version.sh
           bash devcontainer.test/test-layer3-claude-version.sh
           bash devcontainer.test/test-ensure-layer3-freshness.sh

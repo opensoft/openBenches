@@ -253,21 +253,32 @@ if ! run_with_timeout "$NPM_INSTALL_TIMEOUT" "GitHub Copilot npm install" npm in
 fi
 
 log_info "Installing Grok CLI (xAI)..."
-mkdir -p /opt/grok/bin
-if run_with_timeout "$COMMAND_TIMEOUT" "Grok native install" bash -o pipefail -c \
-    'curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/opt/grok/bin bash'; then
+# The native installer may link both commands to a download inside its HOME.
+# Stage privately, then publish the executable without retaining the download.
+grok_home="$(mktemp -d)"
+mkdir -p "$grok_home/bin" /opt/grok/bin
+# A bin directory outside PATH makes the native installer also write to /usr/local/bin.
+run_with_timeout "$COMMAND_TIMEOUT" "Grok native install" \
+    env HOME="$grok_home" GROK_BIN_DIR="$grok_home/bin" PATH="$grok_home/bin:$PATH" \
+    bash -o pipefail -c 'curl -fsSL https://x.ai/cli/install.sh | bash'
+install -m 0755 -T "$grok_home/bin/grok" /opt/grok/bin/grok
+ln -sfn /opt/grok/bin/grok /usr/local/bin/grok
+for name in agent gork; do
+    [ "$grok_home/bin/$name" -ef "$grok_home/bin/grok" ] || continue
+    command -v "$name" >/dev/null 2>&1 && continue
+    local_bin="/usr/local/bin/$name"
+    shared_bin="/opt/grok/bin/$name"
+    if [ ! -e "$local_bin" ] && [ ! -L "$local_bin" ] && [ ! -e "$shared_bin" ] && [ ! -L "$shared_bin" ]; then
+        ln -sT grok "$shared_bin"
+        ln -sT "$shared_bin" "$local_bin"
+    fi
+done
+if [ -d "$grok_home/.grok/completions" ]; then
     mkdir -p /opt/grok/completions
-    if [ -d "$HOME/.grok/completions" ]; then
-        cp -a "$HOME/.grok/completions/." /opt/grok/completions/
-    fi
-    chmod -R a+rX /opt/grok
-    ln -sfn /opt/grok/bin/grok /usr/local/bin/grok
-    if [ -x /opt/grok/bin/agent ]; then
-        ln -sfn /opt/grok/bin/agent /usr/local/bin/agent
-    fi
-else
-    log_error "Grok CLI native installation failed (continuing)"
+    cp -a "$grok_home/.grok/completions/." /opt/grok/completions/
+    chmod -R a+rX /opt/grok/completions
 fi
+rm -rf -- "$grok_home"
 
 # Some newer CLIs ship native postinstall build steps (pty/FFI bindings, spawn
 # helpers). npm blocks arbitrary install scripts by default; explicitly allow

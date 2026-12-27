@@ -32,6 +32,17 @@
   that path at startup: pyBench, cppBench, goBench, javaBench, rustBench,
   dotNetBench, flutterBench, gentecBench and simBench. An existing container
   gets the fix when it is recreated from the updated source.
+- Grok now runs for the ordinary bench user. In some earlier images the command
+  pointed to a private download that only root could open. The shared base and
+  developer base builds now run Grok as the bench user and stop if it fails.
+- Developer benches now get fixed versions of the specification tools:
+  OpenSpec 2.4.2 and Spec Kit 1.5.1. Earlier builds took whatever version was
+  current and continued if the install failed. The build now stops if either
+  tool is missing or reports a different version. Existing projects keep their
+  own templates and extensions.
+
+The Grok and specification tool changes reach an existing bench when its image
+is rebuilt and its container is recreated.
 
 The release also includes the fixes already on main for Tools SSH-agent
 handling, bench-home links, Wave shortcuts, public bench source compatibility,

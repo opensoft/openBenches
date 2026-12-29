@@ -266,23 +266,11 @@ def compose(sources: list[str], user: str) -> dict[str, list[dict[str, Any]]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--user", help="GitHub user whose grants are applied")
-    parser.add_argument("--source", action="append", help="Source directory or source.json")
+    parser.add_argument("--user", required=True, help="GitHub user whose grants are applied")
+    parser.add_argument("--source", action="append", required=True, help="Source directory or source.json")
     parser.add_argument("--output-dir", type=pathlib.Path, help="Write launcher manifests to this directory")
     parser.add_argument("--check", action="store_true", help="Validate and summarize without writing")
-    parser.add_argument("--openprofiler", type=pathlib.Path, help="Private company connection file")
-    parser.add_argument("--select", action="append", help="Hosted profile ID to review (repeatable)")
     args = parser.parse_args()
-    if args.openprofiler is not None:
-        if args.user is not None or args.source or args.output_dir is not None:
-            parser.error("Hosted company imports cannot mix with local composition.")
-        from openprofiler_catalog import CatalogError, onboard
-        try:
-            return onboard(args.openprofiler, args.select or (), args.check)
-        except CatalogError as exc:
-            parser.exit(1, f"{exc}\n")
-    if args.select or not args.user or not args.source:
-        parser.error("Local composition requires --user and --source. Use --select with --openprofiler.")
 
     try:
         profiles = compose(args.source, args.user)

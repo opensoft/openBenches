@@ -354,7 +354,7 @@ init_components() {
     component_description[host_shell]="Shell setup"
     component_description[workspace_repo]="Org workspace"
     component_description[ai_accounts]="AI accounts"
-    component_description[workbenches_account]="workBenches account"
+    component_description[workbenches_account]="openBenches account"
     component_checked[workbenches_account]=false
     component_description[docker]=Docker
     component_description[setup_tools]=Tools
@@ -2833,7 +2833,7 @@ process_selections() {
         else
             local workbenches_account_status=$?
             setup_propagate_cancel "$workbenches_account_status"
-            echo 'Optional workBenches account sign-in failed; retry from Requirements.'
+            echo 'Optional openBenches account sign-in failed; retry from Requirements.'
             ((fail_count++))
         fi
     fi

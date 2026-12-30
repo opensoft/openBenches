@@ -371,6 +371,71 @@ sys.exit(0)
         code,log=self.exercise(builder=True,existing=True)
         self.assertEqual(code,1);self.assertEqual(log,'')
 
+class DownloadTests(unittest.TestCase):
+    """Exercise the installer's real shell functions without a registry or an image build."""
+    base = ROOT / 'devBenches/base-image'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        installer = (self.base / 'install-testing-tools.sh').read_text()
+        prefix, marker, _ = installer.partition('check_system_resources() {')
+        self.assertTrue(marker)
+        (self.root / 'functions.sh').write_text(prefix)
+        (self.root / 'retry-download.sh').symlink_to(self.base / 'retry-download.sh')
+        self.env = dict(PATH=f'{tmp.name}:{os.defpath}', DEBUG='0')
+        delay = self.root / 'sleep'
+        delay.write_text('#!/bin/sh\necho "delay $1"\n')
+        delay.chmod(0o755)
+
+    def shell(self, script, **env):
+        return subprocess.run(['bash', '-c', 'source ./functions.sh\n' + script],
+                              cwd=self.root, env={**self.env, **env}, timeout=5,
+                              capture_output=True, text=True)
+
+    def test_timeout_defaults_and_overrides(self):
+        for env, expected in [({}, '300 1200'), ({'COMMAND_TIMEOUT': '30'}, '30 30'),
+                              ({'COMMAND_TIMEOUT': '30', 'LARGE_NPM_TIMEOUT': '45'}, '30 45')]:
+            with self.subTest(env=env):
+                result = self.shell('echo "$COMMAND_TIMEOUT $LARGE_NPM_TIMEOUT"', **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+    def test_one_timeout_covers_every_attempt_and_delay(self):
+        for failures, code, expected in [(0, 17, 0), (1, 17, 0), (3, 17, 0), (4, 17, 17),
+                                         (4, 124, 124), (4, 143, 143)]:
+            with self.subTest(failures=failures, code=code):
+                result = self.shell(r"""
+timeout() { echo "budget $2"; shift 2; "$@"; }
+run_download 30 test bash -c '
+    echo "$1"
+    echo call >>attempts
+    if (( $(wc -l <attempts) <= FAILURES )); then exit "$CODE"; fi
+' bash 'one argument $literal'
+""", FAILURES=str(failures), CODE=str(code))
+                (self.root / 'attempts').unlink()
+                self.assertEqual(result.returncode, expected, result.stderr)
+                calls = ['budget 30', 'one argument $literal']
+                for delay in [2, 4, 8][:failures if code == 17 else 0]:
+                    calls.extend([f'delay {delay}', 'one argument $literal'])
+                self.assertEqual(result.stdout.splitlines(), calls)
+
+    def test_stalled_download_is_terminated(self):
+        result = self.shell('run_download 0.2s test /bin/sleep 15')
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertNotIn('delay', result.stdout)
+
+    def test_backoff_counts_against_the_timeout(self):
+        result = self.shell('run_download 0.2s test false', PATH=os.defpath)
+        self.assertEqual(result.returncode, 124, result.stderr)
+
+    def test_corepack_uses_the_same_retry_command(self):
+        dockerfile = (self.base / 'Dockerfile').read_text()
+        self.assertIn('timeout --kill-after=10s 300 bash /tmp/retry-download.sh '
+                      'corepack prepare "yarn@${YARN_VERSION}" --activate', dockerfile)
+
+
 class NodeChannelTests(unittest.TestCase):
     """A layer must use the NodeSource channel the base image pins, and that channel must ship Corepack."""
     CHANNEL = re.compile(r'deb\.nodesource\.com/(?:setup_|node_)([^/\s|]+)\.x')

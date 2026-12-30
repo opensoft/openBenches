@@ -37,10 +37,12 @@ snapshot_key() {
 # The restart-check seam names nothing, so a real claude-restart-check on the
 # host PATH cannot add its line to the four this suite counts
 # (opensoft/workBenches#119).
+# The panel counts down to each reset, so the clock is held still: two renders
+# that are compared must not differ because a minute ended between them.
 run_statusline() {
     local home_dir="$1" payload="$2"
     env -u TMUX -u TMUX_PANE -u WORKBENCHES_TMUX_SESSION -u WORKBENCHES_TMUX_PANE \
-        HOME="$home_dir" CLAUDE_CONFIG_DIR="$PROFILE_CONFIG" COLUMNS=120 \
+        PATH="$CLOCK_BIN:$PATH" HOME="$home_dir" CLAUDE_CONFIG_DIR="$PROFILE_CONFIG" COLUMNS=120 \
         WORKBENCHES_CLAUDE_RESTART_CHECK_BIN="$TEST_ROOT/no-claude-restart-check" \
         bash "$STATUSLINE" <<<"$payload"
 }
@@ -55,6 +57,21 @@ FIVE_HOUR_RESET=1999999000
 FABLE_WEEKLY_PCT=17
 FABLE_WEEKLY_RESET=1999999999
 CONTEXT_PCT=55
+
+# `date +%s` answers with this fixed time, 150 minutes before the five-hour
+# reset. Every other use of date goes to the real one.
+FIXED_NOW=$((FIVE_HOUR_RESET - 150 * 60))
+CLOCK_BIN="$TEST_ROOT/clock-bin"
+mkdir -p "$CLOCK_BIN"
+cat >"$CLOCK_BIN/date" <<EOF_DATE
+#!/usr/bin/env bash
+if [[ \$# -eq 1 && \$1 == +%s ]]; then
+    echo $FIXED_NOW
+else
+    exec "$(command -v date)" "\$@"
+fi
+EOF_DATE
+chmod +x "$CLOCK_BIN/date"
 
 payload_full=$(jq -n \
     --arg sid "$SESSION_ID" \
@@ -148,6 +165,8 @@ mkdir -p "$FAKE_HOME_WRITABLE" "$FAKE_HOME_UNWRITABLE/.claude"
 out_writable=$(run_statusline "$FAKE_HOME_WRITABLE" "$payload_full" | strip_ansi)
 out_unwritable=$(run_statusline "$FAKE_HOME_UNWRITABLE" "$payload_full" | strip_ansi)
 
+[[ "$out_writable" == *" 150m left "* ]] \
+    || fail "the status line did not use the test's fixed clock"; assertion
 [[ "$out_writable" == "$out_unwritable" ]] \
     || fail "visible status line differed depending on snapshot-directory writability"; assertion
 [[ -f "$FAKE_HOME_UNWRITABLE/.claude/usage-snapshots" ]] \

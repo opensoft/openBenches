@@ -7,14 +7,14 @@ dev=devBenches/base-image
     cat <<'FIXTURE'
 set -eu
 uv() { [ "$*" = 'tool install --python-preference system specify-cli==1.5.1' ] && [ "$fault" != uv ]; }
-npm() { [ "$*" = 'install -g @fission-ai/openspec@2.4.2' ] && [ "$fault" != npm ]; }
+npm() { [ "$*" = 'install -g @fission-ai/openspec@2.5.0' ] && [ "$fault" != npm ]; }
 specify() {
     [ "$fault" != specify ] || return 1
     if [ "$fault" = old-specify ]; then echo 'specify 0.0.1'; else echo 'specify 1.5.1'; fi
 }
 openspec() {
     [ "$fault" != openspec ] || return 1
-    if [ "$fault" = old-openspec ]; then echo '1.0.0'; else echo '2.4.2'; fi
+    if [ "$fault" = old-openspec ]; then echo '1.0.0'; else echo '2.5.0'; fi
 }
 install_pair() {
 FIXTURE

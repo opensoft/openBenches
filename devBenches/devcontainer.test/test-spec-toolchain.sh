@@ -3,7 +3,7 @@
 set -euo pipefail
 export OPENSPEC_TELEMETRY=0
 export DO_NOT_TRACK=1
-expected_open='2.4.2'
+expected_open='2.5.0'
 expected_spec='1.5.1'
 
 check_version() {

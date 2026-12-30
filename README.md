@@ -154,9 +154,13 @@ The shared base installs the Grok executable in `/opt/grok/bin`. If an older par
 
 Run `bash devcontainer.test/test-grok-install.sh` to exercise the installer, the fallback and the older image layout in an isolated Docker build.
 
+### Developer build downloads
+
+Corepack and the testing-tools installer retry interrupted downloads up to three times with delays of 2, 4 and 8 seconds. One timeout covers the command and its retries. For testing tools, `COMMAND_TIMEOUT` defaults to 300 seconds. Artillery and Snyk use `LARGE_NPM_TIMEOUT`, then an explicit `COMMAND_TIMEOUT`, then 1,200 seconds. The Chromium install keeps its 900-second limit.
+
 ### Developer specification tools
 
-The developer base installs OpenSpec 2.4.2 from npm and Spec Kit 1.5.1 from PyPI. The image build checks both commands and fails if either returns an unexpected version. Keep the optional developer installer in `devBenches/base-image/install-ai-clis.sh` aligned with the image. Update the package pins, command checks and `devBenches/devcontainer.test/test-spec-toolchain.sh` together.
+The developer base installs OpenSpec 2.5.0 from npm and Spec Kit 1.5.1 from PyPI. The image build checks both commands and fails if either returns an unexpected version. Keep the optional developer installer in `devBenches/base-image/install-ai-clis.sh` aligned with the image. Update the package pins, command checks and `devBenches/devcontainer.test/test-spec-toolchain.sh` together.
 
 Run the smoke test as the bench user from the repository root in a rebuilt developer bench.
 

@@ -58,7 +58,11 @@ RUN pip install --break-system-packages \
     ipython \
     git-filter-repo==2.47.0
 
-# Install Node.js development tools and cross-repo workflow CLIs.
+# Limit parallel transfers and retry interrupted registry downloads during
+# the developer build. Keep the bench user's npm and uv defaults intact.
+ARG npm_config_maxsockets=4
+ARG npm_config_fetch_retries=5
+ARG npm_config_fetch_retry_factor=2
 RUN npm install -g \
     husky \
     @commitlint/cli \
@@ -87,17 +91,20 @@ RUN npm uninstall -g @fission-ai/openspec || true \
     && rm -f /root/.local/bin/specify /usr/local/bin/specify \
     && rm -rf /root/.local/share/uv/tools/specify-cli /opt/uv/tools/specify-cli
 
+ARG UV_CONCURRENT_DOWNLOADS=2
+ARG UV_HTTP_RETRIES=10
+ARG UV_HTTP_TIMEOUT=120
 # Install spec-driven CLIs only in developer benches, not every bench family.
 # Keep installs and version checks together. A partial image must fail the build.
 RUN mkdir -p /opt/uv/tools /root/.local/share/uv \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv/tools \
        uv tool install --python-preference system "specify-cli==1.5.1" \
     && ln -sfn /opt/uv/tools /root/.local/share/uv/tools \
-    && npm install -g @fission-ai/openspec@2.4.2 \
+    && npm install -g @fission-ai/openspec@2.5.0 \
     && spec_version="$(specify --version)" && echo "$spec_version" \
     && test "$spec_version" = "specify 1.5.1" \
     && open_version="$(OPENSPEC_TELEMETRY=0 openspec --version)" && echo "$open_version" \
-    && test "$open_version" = "2.4.2"
+    && test "$open_version" = "2.5.0"
 
 # Shared OpenSpec/Speckit project bootstrapper. Keep it with the spec-driven
 # CLIs so every developer bench can initialize the same agent context files.
@@ -383,8 +390,9 @@ USER root
 
 # System-wide Corepack cache
 ENV COREPACK_HOME=/opt/corepack
+COPY retry-download.sh install-testing-tools.sh /tmp/
 RUN mkdir -p /opt/corepack && \
-    corepack prepare "yarn@${YARN_VERSION}" --activate
+    timeout --kill-after=10s 300 bash /tmp/retry-download.sh corepack prepare "yarn@${YARN_VERSION}" --activate
 
 # ========================================
 # GENERIC TESTING TOOLS
@@ -393,11 +401,10 @@ RUN mkdir -p /opt/corepack && \
 # Install tech-stack-independent testing tools (MCP servers, API testing,
 # load testing, security scanning, accessibility, code quality, utilities)
 # and preload Chromium into the shared Playwright cache for all dev benches.
-COPY install-testing-tools.sh /tmp/
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.npm \
-    bash /tmp/install-testing-tools.sh && rm -f /tmp/install-testing-tools.sh
+    bash /tmp/install-testing-tools.sh && rm -f /tmp/install-testing-tools.sh /tmp/retry-download.sh
 
 # Container-safe SonarQube/SonarCloud environment. These helpers make auth
 # usable without libsecret.

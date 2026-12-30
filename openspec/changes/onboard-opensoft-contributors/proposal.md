@@ -39,4 +39,5 @@ None. This change builds on `key-vault-profile-restore` from the `govern-ai-cred
 - Creating Azure roles, GitHub memberships, vault secrets or AI provider accounts from setup.
 - Sharing one subscription login between contributors.
 - Supporting organizations other than Opensoft in this change.
-- Publishing or qualifying v1.6.2.
+- Changing, delaying or requalifying v1.6.2.
+- Publishing or qualifying v1.6.3.

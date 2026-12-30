@@ -90,7 +90,7 @@ Setup shows providers, profile names and which local credentials already exist. 
 - **Device-code sign-in blocked by tenant policy:** report it and leave credentials unchanged. No fallback weakens policy.
 - **Access removed after download:** removing a grant or Azure role does not erase a local copy. Offboarding must revoke or replace the provider login.
 - **Partial success:** keep successful profiles, report the others and exit with a non-success recovery result. Bench setup continues.
-- **Release scope:** proposed for v1.6.2 at the owner's direction. It adds work before the code freeze, and any merge requires the candidate to be requalified.
+- **Release scope:** planned for v1.6.3, a small release after v1.6.2. The v1.6.2 code is frozen, so do not merge the implementation until v1.6.2 has shipped. Until v1.6.3, contributors still need a mapping file for the Key Vault restore. openProfiler may replace this route in v1.8.
 
 ## Migration Plan
 

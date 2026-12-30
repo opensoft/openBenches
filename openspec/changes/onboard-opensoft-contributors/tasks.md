@@ -1,6 +1,6 @@
 ## 1. Governance and Handoff
 
-- [x] 1.1 Owner approves v1.6.2 scope, the separate private catalog and one contributor per subscription credential. Approved 2026-12-25.
+- [x] 1.1 Owner approves the release, the separate private catalog and one contributor per subscription credential. Approved 2026-12-25 for v1.6.2; moved to v1.6.3 on 2026-12-29.
 - [ ] 1.2 Owner names a non-administrator for the pilot.
 - [ ] 1.3 Hand implementation to one Speckit feature without duplicating its executable task list here.
 

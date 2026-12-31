@@ -7,6 +7,24 @@ The catalog MUST be stored in a private repository separate from the tenant regi
 - **WHEN** a catalog change contains a credential payload, encrypted credential or infrastructure file
 - **THEN** validation rejects the change
 
+#### Scenario: Catalog contains a login email
+- **WHEN** a profile or grant contains an email address
+- **THEN** validation rejects the change
+
+### Requirement: Catalog changes are reviewed
+The catalog's approved branch MUST be protected. Every change MUST pass catalog validation and be approved by an administrator other than its author. Contributors MUST have read access only.
+
+#### Scenario: A change points to another tenant or vault
+- **WHEN** a catalog change alters the tenant, subscription or vault
+- **THEN** it cannot reach the approved branch without validation and an administrator's approval
+
+### Requirement: Catalog lists only supported providers
+The first schema version MUST accept only Claude and Codex profiles. Validation MUST reject a grant or mapping for any other provider.
+
+#### Scenario: A grant names an unsupported provider
+- **WHEN** an active grant names a Gemini, Grok or GLM profile
+- **THEN** catalog validation fails
+
 ### Requirement: Public source contains no vault mapping
 openBenches MUST NOT contain the catalog's tenant, subscription, secret mapping or contributor grants. It MAY contain the catalog repository's locator.
 
@@ -45,6 +63,24 @@ A subscription credential MUST NOT be granted to more than one active contributo
 #### Scenario: Two contributors receive the same subscription profile
 - **WHEN** two active grants select the same subscription credential
 - **THEN** catalog validation fails
+
+### Requirement: A stored subscription login has one user
+A subscription login offered to a contributor MUST be used by that contributor only. Administrator guidance MUST require a fresh login, saved to Key Vault shortly before handover, and no further use of that login anywhere else. The catalog MUST record whether each credential is a subscription login or a service key.
+
+#### Scenario: Administrator prepares a subscription login
+- **WHEN** an administrator saves a login for a contributor
+- **THEN** the administrator's own copy is retired before the contributor restores it
+
+#### Scenario: Administrator kept using the login
+- **WHEN** the same login is still used on another workstation
+- **THEN** the handover is incomplete and a fresh login is required
+
+### Requirement: Contributor accounts are matched before access is given
+Before granting access, an administrator MUST confirm that the contributor has an active Microsoft account in the catalog's tenant and that it belongs to the same person as the grant's GitHub ID. This record MUST stay in the private tenant registry, not in the catalog.
+
+#### Scenario: Microsoft account is missing
+- **WHEN** a contributor has a GitHub grant but no account in the tenant
+- **THEN** the administrator does not activate the grant
 
 ### Requirement: Azure enforces secret access
 Each contributor MUST have read access only to secrets in their grant. A catalog grant MUST NOT be treated as authorization to read a secret.

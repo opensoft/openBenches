@@ -10,8 +10,10 @@ Contributors need one setup choice that uses an approved, ready-made mapping and
 - Read the approved profile list, Key Vault mapping and user grants from a small private catalog repository, using the contributor's own GitHub sign-in.
 - Combine the grant with the mapping, show the resulting profiles for review, and request only those secrets.
 - Reuse the existing guarded restore for Azure device-code sign-in, validation and atomic installation.
-- Report each profile as restored, kept, no access or failed, with a next step.
-- Define the catalog contract, including one contributor per subscription credential and administrator grant and removal steps.
+- Check that each restored subscription login works, and offer the provider's own sign-in when it does not.
+- Report a separate result for each profile, with a next step.
+- Define the catalog contract, including reviewed changes, one user per subscription login, and administrator grant, handover and removal steps.
+- Support Claude and Codex profiles first.
 - Preserve existing logins, personal profiles and custom vault mappings.
 
 ## Capabilities
@@ -23,7 +25,7 @@ Contributors need one setup choice that uses an approved, ready-made mapping and
 
 ### Modified Capabilities
 
-None. This change builds on `key-vault-profile-restore` from the `govern-ai-credential-custody` change and does not relax its requirements.
+None. This change builds on `key-vault-profile-restore` from the `govern-ai-credential-custody` change and does not relax its requirements. The restore command gains clearer results; its safety checks stay the same.
 
 ## Impact
 
@@ -38,6 +40,8 @@ None. This change builds on `key-vault-profile-restore` from the `govern-ai-cred
 - openProfiler import, company identity-provider sign-in or the credential broker.
 - Creating Azure roles, GitHub memberships, vault secrets or AI provider accounts from setup.
 - Sharing one subscription login between contributors.
+- Saving renewed logins from contributor workstations back to Key Vault.
+- Providers other than Claude and Codex.
 - Supporting organizations other than Opensoft in this change.
 - Changing, delaying or requalifying v1.6.2.
 - Publishing or qualifying v1.6.3.

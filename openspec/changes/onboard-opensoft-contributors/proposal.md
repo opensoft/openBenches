@@ -13,6 +13,8 @@ Contributors need one setup choice that uses an approved, ready-made mapping and
 - Check that each restored subscription login works, and offer the provider's own sign-in when it does not.
 - Report a separate result for each profile, with a next step.
 - Define the catalog contract, including reviewed changes, one user per subscription login, and administrator grant, handover and removal steps.
+- Define the catalog format and build its export and check before the setup route, so the first catalog can be published and checked.
+- Accept catalog profiles without an email address, because the catalog contains none.
 - Support Claude and Codex profiles first.
 - Preserve existing logins, personal profiles and custom vault mappings.
 
@@ -29,9 +31,9 @@ None. This change builds on `key-vault-profile-restore` from the `govern-ai-cred
 
 ## Impact
 
-- openBenches: AI account route selection, profile composition, recovery filtering, tests and setup documentation.
-- Private catalog repository: new, metadata only. It is published from the tenant registry, which stays the source of truth.
-- Tenant registry: the approved mapping must be reconciled before the first catalog is published.
+- openBenches: catalog format, export and check, AI account route selection, profile composition and installation without an email, recovery filtering, tests and setup documentation.
+- Private catalog repository: new, metadata only. It is exported from the tenant registry, which stays the source of truth.
+- Tenant registry: before the first catalog is published, the approved mapping must be reconciled, and each contributor grant must be marked for the catalog, with a numeric GitHub ID and explicit profile names.
 - Azure: administrators create one custom role that reads vault details only, assign it to a contributors group, and assign secret-level read access per person. Setup never creates or changes access.
 - Related issues: supports [#225](https://github.com/opensoft/openBenches/issues/225) and covers the Opensoft Key Vault path of [#227](https://github.com/opensoft/openBenches/issues/227). File, cloud-drive and other-company imports in #227 remain separate.
 

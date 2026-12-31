@@ -18,6 +18,25 @@ The contributor route MUST obtain the tenant, subscription, vault and secret nam
 - **WHEN** a contributor with a valid grant selects the route on a clean workstation
 - **THEN** the only account actions requested are GitHub sign-in, profile review, Azure sign-in and, for a login that no longer works, provider sign-in
 
+### Requirement: Catalog profiles work without an email
+Setup MUST accept a catalog profile that has no email address. It MUST NOT ask for that email, invent one or read one from a credential. Profiles from every other source MUST still have a valid email. Setup MUST recognize a profile that this route installed by its catalog credential ID, not by an email.
+
+#### Scenario: Granted profile has no email
+- **WHEN** a contributor confirms a catalog profile without an email
+- **THEN** setup installs the profile and shows its name wherever it would otherwise show an email
+
+#### Scenario: Setup is rerun for a profile without an email
+- **WHEN** a contributor reruns the route for a profile it already installed
+- **THEN** setup reuses that profile and does not add a second copy under another name
+
+#### Scenario: Profile from another source has no email
+- **WHEN** a profile that did not come from the catalog has no email
+- **THEN** setup rejects it as it does today
+
+#### Scenario: Provider sign-in is needed
+- **WHEN** setup offers provider sign-in for a profile without an email
+- **THEN** it names the profile and says that an administrator can tell the contributor which provider account to use
+
 ### Requirement: Only granted profiles are requested
 Setup MUST match the signed-in GitHub user to one active grant and MUST request only secrets mapped to profiles in that grant.
 

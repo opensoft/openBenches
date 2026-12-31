@@ -6,7 +6,8 @@ Existing parts:
 - `scripts/setup-ai-profiles.sh` skips onboarding for the `existing` route.
 - `scripts/onboard-ai-profiles.py` can read a GitHub registry, but clones the whole repository.
 - `scripts/compose-ai-profiles.py` applies per-user grants to profile metadata. It does not produce a vault mapping.
-- `scripts/backup-ai-profile-credentials-to-kv.sh restore` signs in with a device code, checks tenant, vault, tags and payload, and preserves existing files. Without filters it selects every enabled mapping entry.
+- `scripts/backup-ai-profile-credentials-to-kv.sh restore` signs in with a device code, checks tenant, vault, tags and payload, and preserves existing files. Without filters it selects every enabled mapping entry. It accepts any mapping file through `--manifest`.
+- `scripts/compose-ai-profiles.py`, `scripts/setup-claude-profiles.sh` and `scripts/setup-codex-profiles.sh` reject a profile without an email. `scripts/onboard-ai-profiles.py` also uses the email to recognize its own profile on a rerun.
 
 The tenant registry holds the needed metadata, but also unrelated infrastructure files and encrypted legacy credentials. Contributors should not need access to it.
 
@@ -29,7 +30,7 @@ The catalog repository contains only the profile list, mapping and grants. The t
 
 Alternative: give contributors read access to the tenant registry. Rejected because it exposes far more than onboarding needs. Alternative: put the mapping in openBenches. Rejected because this repository is public.
 
-Readers of the catalog can see every listed profile and grant, so it leaves out email addresses. The repository must stay private. Its approved branch is protected and each change needs an administrator other than the author, because a wrong tenant or vault would send every contributor to the wrong place.
+Readers of the catalog can see every listed profile and grant, so it leaves out email addresses (decision 12). The repository must stay private. Its approved branch is protected and each change needs an administrator other than the author, because a wrong tenant or vault would send every contributor to the wrong place.
 
 ### 2. A grant selects; Azure authorizes
 
@@ -94,6 +95,26 @@ The current restore reports a denied secret as a general failure, and stops with
 
 Profile metadata supports more providers than the restore command. The first version accepts only providers that this route can restore, check and sign in to.
 
+### 12. Accept catalog profiles without an email
+
+The catalog has no email addresses, but the current profile scripts require one. They will accept a profile without an email only when it comes from the catalog. Every other source keeps today's rule.
+
+Relaxing that check is not enough. Onboarding recognizes an installed profile by its email, so a rerun without one would add a second copy under a new name. The route therefore recognizes its own profiles by the catalog's stable credential ID.
+
+Alternative: keep emails in the catalog. Rejected because every reader would see everyone's login. Alternative: use a placeholder address. Rejected because setup would show a false login, and profiles sharing a placeholder could be mistaken for each other. Alternative: ask the contributor for the email. Rejected because the route should ask for nothing that the catalog can answer.
+
+### 13. Build the catalog tools first
+
+The first catalog must be checked before it is published, and setup needs the same check. The Speckit feature therefore starts with the catalog format, the export tool and the check, all tested with synthetic data. They contain no private data, so they live in openBenches.
+
+The setup route starts only after the first catalog is published and the Azure test has passed. Implementation is not merged before v1.6.2 ships, so until then the tools run from a reviewed, pinned commit on the feature branch.
+
+The Azure test does not wait for the catalog. An administrator makes a mapping file by hand with only the pilot's profiles and passes it to the current restore command. The file stays out of every repository and is deleted after the test.
+
+The export includes only registry grants marked for the catalog, and stops when one of them uses a wildcard. A pattern can also match profiles added later, including administrator profiles. Unmarked grants, such as an administrator's own, stay as they are.
+
+Alternative: write a separate check in the private catalog repository. Rejected because two checks can disagree. Alternative: build the route before the first catalog. Rejected because a mistake in the format would be found only after the route is finished.
+
 ## Flow
 
 1. Choose **Opensoft contributor**.
@@ -109,6 +130,7 @@ Profile metadata supports more providers than the restore command. The first ver
 
 - **Stale catalog:** export from a reviewed registry commit and fail validation when an active grant has no enabled mapping.
 - **Out-of-date login:** the provider check finds it. A contributor without access to the provider account needs a fresh login from an administrator.
+- **No email in the catalog:** setup cannot tell whether a contributor signed in to the intended provider account. It names the profile, and an administrator tells the contributor which account to use.
 - **Device-code sign-in blocked by tenant policy:** report it and leave credentials unchanged. No fallback weakens policy.
 - **Access removed after download:** removing a grant or Azure role does not erase a local copy. Offboarding must revoke or replace the provider login.
 - **Partial success:** keep successful profiles, report the others and exit with a non-success recovery result. Bench setup continues.
@@ -117,15 +139,19 @@ Profile metadata supports more providers than the restore command. The first ver
 ## Migration Plan
 
 1. Reconcile and review the registry mapping.
-2. Create the private catalog, the vault-details role, the contributors group and one pilot grant with matching secret-level access.
-3. Confirm both Azure permissions with the pilot's account. Do not build the route until this passes.
+2. Create the vault-details role, the contributors group and the pilot's secret-level access.
+3. Confirm both Azure permissions with the pilot's account and a hand-made mapping file.
 4. Confirm how the Claude and Codex tools report a rejected login.
-5. Implement and test with synthetic data.
-6. Complete one attended pilot with a non-administrator.
-7. Add remaining contributors.
+5. Define the catalog format, then build and test the export and the check.
+6. Create the private catalog and publish the first version with one pilot grant.
+7. Build the setup route and test it with synthetic data. Do not start until steps 3, 4 and 6 are complete.
+8. Complete one attended pilot with a non-administrator.
+9. Add remaining contributors.
+
+Step 5 can run at the same time as steps 1 to 4.
 
 To roll back, remove the route. Existing manual recovery and restored credentials continue to work.
 
 ## Open Questions
 
-- Which contributor will run the pilot? Owner: release owner.
+- Which contributor will run the pilot? Needed before step 2. Owner: release owner.

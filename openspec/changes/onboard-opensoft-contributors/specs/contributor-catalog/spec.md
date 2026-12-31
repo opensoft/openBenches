@@ -43,6 +43,39 @@ The catalog MUST declare a supported schema version and the tenant registry comm
 - **WHEN** setup reads an unsupported schema version
 - **THEN** it asks the user to update openBenches and changes no files
 
+### Requirement: Catalog format is defined before publication
+The catalog format MUST be documented in openBenches, with a synthetic example, before the first catalog is published. It MUST name every allowed file and field and say which are required. Validation MUST reject any other file or field. Each profile MUST have a stable credential ID that contains no email address.
+
+#### Scenario: Catalog contains an unknown field
+- **WHEN** a catalog file contains a field that the format does not list, such as a registry note
+- **THEN** validation rejects the change
+
+### Requirement: Catalog is exported from the registry
+The catalog MUST be produced by an export tool from a reviewed tenant registry commit and MUST NOT be edited by hand. The export MUST copy only the fields in the catalog format and MUST leave out email addresses. It MUST include only registry grants marked for the catalog. It MUST stop without producing a catalog when a marked grant has no numeric GitHub user ID or selects profiles with a wildcard.
+
+#### Scenario: Registry profile has a login email
+- **WHEN** a granted registry profile includes a login email
+- **THEN** the exported profile leaves it out and passes validation
+
+#### Scenario: Registry grant uses a wildcard
+- **WHEN** a registry grant marked for the catalog selects profiles with a pattern such as `example-*`
+- **THEN** the export stops and asks for explicit profile names
+
+#### Scenario: Registry grant is not meant for the catalog
+- **WHEN** an administrator's own registry grant is not marked for the catalog
+- **THEN** the export leaves it out and continues with the marked grants
+
+### Requirement: One catalog check is used everywhere
+The export, the catalog's review and setup MUST use the same catalog check from openBenches. The catalog's review MUST run it from a pinned commit. The export and the check MUST work without the setup route.
+
+#### Scenario: First catalog is published before the route exists
+- **WHEN** the export and the check are ready but the setup route is not built
+- **THEN** an administrator can export, check and publish the first catalog
+
+#### Scenario: Setup reads an invalid catalog
+- **WHEN** the fetched catalog fails the check
+- **THEN** setup reports an invalid catalog, does not begin Azure sign-in and changes no files
+
 ### Requirement: Setup reads one exact revision
 Setup MUST resolve the approved branch to a commit, read all catalog files from that commit and record the commit with the managed local metadata.
 

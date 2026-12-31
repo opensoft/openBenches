@@ -104,11 +104,44 @@ Docker/Tools dependencies before starting Vault. Selecting Docker Install or
 Start already approves that action, so setup does not ask the same question
 again; local sudo/password and access-configuration prompts still apply.
 Q cancels prerequisite setup.
+
+**Vault → Connect** signs you in to openBenches. On first use, choose:
+
+1. **Opensoft (disabled)** — the shortcut is unavailable until the production
+   public client ID is verified. Selecting it explains why and asks again.
+2. **Another organization** — enter the two values from your administrator
+   described below.
+3. **Skip sign-in** (default) — press Enter or 3 to continue without an account.
+
+Press Q to cancel. For **Another organization**, enter:
+
+- **Realm HTTPS URL**: your organization's Keycloak sign-in URL. For example,
+  Opensoft's realm is `https://keycloak.opensoft.one/realms/opensoft`.
+- **Public client ID**: the ID your organization registered for openBenches.
+  `example-org-cli` is a fictional example, not an Opensoft client ID.
+  Never enter a password or client secret here.
+
+Neither example is a default. Press Enter at either field to skip without
+saving settings. You can install benches without signing in.
+
+**Correct a saved realm or client ID:** In an interactive terminal, select
+**Vault → Connect** and press **E** before signing in. Enter both corrected
+values. Pressing Enter at the first saved-settings prompt instead uses the
+current settings. **Q** cancels. If setup reports invalid settings, choose
+**Another organization** to replace them.
+
+Setup saves manually entered settings only after browser approval and identity
+verification. A failed, skipped, or cancelled attempt keeps the previous
+settings and session. If the first attempt fails, Connect shows the menu again.
+Noninteractive callers reuse existing settings without an edit prompt.
+Change environment overrides at their source. For company settings tied to a
+broker or organization ID, use **Profiles → Import enrollment** instead.
+
 Connect opens the configured Keycloak browser approval page, prefilling the
 device code when supported. The URL/code remain visible for a headless machine.
 Canceling Connect returns to the TUI with queued changes preserved. Signed in
 reflects the account session, separately from Vault container health. Sign out
-removes the local workBenches session; it does not sign out the browser's Microsoft
+removes the local openBenches session; it does not sign out the browser's Microsoft
 account. Keycloak must be federated with the organization Microsoft tenant to
 provide Microsoft sign-in. Provider-vault authorization remains separate.
 
@@ -118,7 +151,7 @@ It includes three optional entries:
   (including Vaultwarden servers), and 1Password. Space creates/starts it now;
   recovery also starts it when needed. It is not a vault server.
 
-- **workBenches account**: Keycloak browser sign-in or registration when the
+- **openBenches account**: Keycloak browser sign-in or registration when the
   organization's realm allows it. An account is not required to install benches.
 - **AI accounts**: existing profile setup, direct provider sign-in, or credential
   recovery from a supported vault; this can be configured later.
@@ -175,10 +208,9 @@ can also be overridden with `WORKBENCHES_TOOLS_*`, `WORKBENCHES_VAULT_*`, and
 
 ## Organization Keycloak configuration
 
-The initial deployment is the OpenSoft tenant's QA subscription; production
-Keycloak will be configured later. Keep deployment URLs in organization-provided
-configuration. Changing the issuer/client ID invalidates the local signed-in
-status and requires approval against the new deployment.
+Use the configuration provided by your organization for the intended
+environment. Changing the issuer or client ID invalidates the local sign-in
+and requires approval against the new deployment.
 
 An administrator must provide a reachable HTTPS realm and a public client with
 OAuth 2 device authorization enabled. Enable realm user registration if users
@@ -190,7 +222,7 @@ Copy `config/account-provider.example.json` to
 `~/.config/workbenches/account-provider.json` (under `XDG_CONFIG_HOME` when set)
 and replace the example issuer/client ID. An organization may also supply
 `WORKBENCHES_ACCOUNT_ISSUER` and `WORKBENCHES_ACCOUNT_CLIENT_ID`. If settings are
-missing, optional account setup asks for them; Enter skips configuration.
+missing, choose **Another organization** to enter them or press Enter to skip.
 
 Connect opens the verification page in the browser and prefills the device
 code when the server supports it. A headless user opens the displayed URL and

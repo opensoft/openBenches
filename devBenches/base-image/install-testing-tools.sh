@@ -20,7 +20,7 @@
 #   8. Contract / Mock Testing (pact, mockoon)
 #
 # Usage in Dockerfile:
-#   COPY install-testing-tools.sh /tmp/
+#   COPY retry-download.sh install-testing-tools.sh /tmp/
 #   RUN bash /tmp/install-testing-tools.sh
 
 set -e
@@ -29,7 +29,10 @@ set -e
 # DEBUG AND TIMEOUT CONFIGURATION
 # ========================================
 DEBUG="${DEBUG:-1}"
-COMMAND_TIMEOUT="${COMMAND_TIMEOUT:-300}"  # 5 minutes per command; large CLI/browser downloads are network-sensitive
+# Explicit per-tool settings take precedence over a caller's general timeout.
+# Browser and CLI postinstalls may need longer than the usual five minutes.
+LARGE_NPM_TIMEOUT="${LARGE_NPM_TIMEOUT:-${COMMAND_TIMEOUT:-1200}}"
+COMMAND_TIMEOUT="${COMMAND_TIMEOUT:-300}"
 PYTHON_TOOLS_TIMEOUT="${PYTHON_TOOLS_TIMEOUT:-1800}"  # Semgrep is large and pip resolution can be slow on constrained networks
 PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION:-1.61.1}"
 SONAR_SCANNER_VERSION="${SONAR_SCANNER_VERSION:-8.1.0.6389}"
@@ -55,21 +58,28 @@ run_with_timeout() {
     shift 2
 
     log_debug "Running with timeout ${timeout}s: $description"
-    log_debug "Command: $@"
+    log_debug "Command: $*"
 
-    if timeout "$timeout" "$@"; then
+    if timeout --kill-after=10s "$timeout" "$@"; then
         log_debug "✓ Completed successfully: $description"
         return 0
     else
         local exit_code=$?
         if [ $exit_code -eq 124 ]; then
             log_error "✗ Timeout ($timeout s) while: $description"
-            log_error "Command that timed out: $@"
+            log_error "Command that timed out: $*"
         else
             log_error "✗ Failed with exit code $exit_code while: $description"
         fi
         return $exit_code
     fi
+}
+
+# Keep the entire retry loop within the command's original time budget.
+run_download() {
+    local budget="$1" description="$2"
+    shift 2
+    run_with_timeout "$budget" "$description" bash "$(dirname -- "${BASH_SOURCE[0]}")/retry-download.sh" "$@"
 }
 
 check_system_resources() {
@@ -148,22 +158,22 @@ log_info "Installing npm global packages..."
 
 # --- Browser Automation MCP Servers (no browsers) ---
 log_info "  Installing Playwright CLI ${PLAYWRIGHT_VERSION}..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Playwright npm install" npm install -g "playwright@${PLAYWRIGHT_VERSION}"; then
+if ! run_download "$COMMAND_TIMEOUT" "Playwright npm install" npm install -g "playwright@${PLAYWRIGHT_VERSION}"; then
     log_error "Playwright CLI installation failed (continuing)"
 fi
 
 log_info "  Installing Playwright MCP server..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Playwright MCP npm install" npm install -g @playwright/mcp@latest; then
+if ! run_download "$COMMAND_TIMEOUT" "Playwright MCP npm install" npm install -g @playwright/mcp@latest; then
     log_error "Playwright MCP installation failed (continuing)"
 fi
 
 log_info "  Installing Chrome DevTools MCP server..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Chrome DevTools MCP npm install" npm install -g chrome-devtools-mcp@latest; then
+if ! run_download "$COMMAND_TIMEOUT" "Chrome DevTools MCP npm install" npm install -g chrome-devtools-mcp@latest; then
     log_error "Chrome DevTools MCP installation failed (continuing)"
 fi
 
 log_info "  Installing shared Chromium browser cache..."
-if run_with_timeout 900 "Playwright Chromium install" bash -c \
+if run_download 900 "Playwright Chromium install" bash -c \
     'mkdir -p "${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}" && chmod 1777 "${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}" && playwright install --with-deps chromium'; then
     log_info "  ✓ Playwright Chromium installed to ${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}"
 else
@@ -172,41 +182,41 @@ fi
 
 # --- API Testing ---
 log_info "  Installing Bruno CLI..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Bruno CLI npm install" npm install -g @usebruno/cli; then
+if ! run_download "$COMMAND_TIMEOUT" "Bruno CLI npm install" npm install -g @usebruno/cli; then
     log_error "Bruno CLI installation failed (continuing)"
 fi
 
 # --- Load Testing ---
 log_info "  Installing Artillery..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Artillery npm install" npm install -g artillery; then
+if ! run_download "$LARGE_NPM_TIMEOUT" "Artillery npm install" npm install -g artillery; then
     log_error "Artillery installation failed (continuing)"
 fi
 
 # --- Security ---
 log_info "  Installing Snyk CLI..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Snyk npm install" npm install -g snyk; then
+if ! run_download "$LARGE_NPM_TIMEOUT" "Snyk npm install" npm install -g snyk; then
     log_error "Snyk CLI installation failed (continuing)"
 fi
 
 # --- Accessibility Testing ---
 log_info "  Installing pa11y..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "pa11y npm install" npm install -g pa11y; then
+if ! run_download "$COMMAND_TIMEOUT" "pa11y npm install" npm install -g pa11y; then
     log_error "pa11y installation failed (continuing)"
 fi
 
 log_info "  Installing axe-core CLI..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "axe-core CLI npm install" npm install -g @axe-core/cli; then
+if ! run_download "$COMMAND_TIMEOUT" "axe-core CLI npm install" npm install -g @axe-core/cli; then
     log_error "axe-core CLI installation failed (continuing)"
 fi
 
 # --- Mock / Utility ---
 log_info "  Installing json-server..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "json-server npm install" npm install -g json-server; then
+if ! run_download "$COMMAND_TIMEOUT" "json-server npm install" npm install -g json-server; then
     log_error "json-server installation failed (continuing)"
 fi
 
 log_info "  Installing Mockoon CLI..."
-if ! run_with_timeout "$COMMAND_TIMEOUT" "Mockoon CLI npm install" npm install -g @mockoon/cli; then
+if ! run_download "$COMMAND_TIMEOUT" "Mockoon CLI npm install" npm install -g @mockoon/cli; then
     log_error "Mockoon CLI installation failed (continuing)"
 fi
 
@@ -224,7 +234,7 @@ case "$ARCH" in
     *)             log_error "Unsupported architecture for SonarScanner CLI: $ARCH" ;;
 esac
 
-if [ -n "$SONAR_SCANNER_PLATFORM" ] && run_with_timeout "$COMMAND_TIMEOUT" "SonarScanner CLI download" bash -c \
+if [ -n "$SONAR_SCANNER_PLATFORM" ] && run_download "$COMMAND_TIMEOUT" "SonarScanner CLI download" bash -c \
     "curl -fsSL -o /tmp/sonar-scanner.zip https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_SCANNER_VERSION}-${SONAR_SCANNER_PLATFORM}.zip"; then
     if rm -rf /opt/sonar-scanner /opt/sonar-scanner-${SONAR_SCANNER_VERSION}-${SONAR_SCANNER_PLATFORM} \
         && unzip -q /tmp/sonar-scanner.zip -d /opt \
@@ -249,7 +259,7 @@ case "$ARCH" in
     *)             log_error "Unsupported architecture for SonarQube CLI: $ARCH" ;;
 esac
 
-if [ -n "$SONARQUBE_CLI_PLATFORM" ] && run_with_timeout "$COMMAND_TIMEOUT" "SonarQube CLI download" bash -c \
+if [ -n "$SONARQUBE_CLI_PLATFORM" ] && run_download "$COMMAND_TIMEOUT" "SonarQube CLI download" bash -c \
     "curl -fsSL -o /usr/local/bin/sonar https://binaries.sonarsource.com/Distribution/sonarqube-cli/${SONARQUBE_CLI_VERSION}/linux/sonarqube-cli-${SONARQUBE_CLI_VERSION}-${SONARQUBE_CLI_PLATFORM}.bin || curl -fsSL -o /usr/local/bin/sonar https://binaries.sonarsource.com/Distribution/sonarqube-cli/${SONARQUBE_CLI_VERSION}/linux/sonarqube-cli-${SONARQUBE_CLI_VERSION}-${SONARQUBE_CLI_PLATFORM}.exe"; then
     chmod 0755 /usr/local/bin/sonar
     log_info "  ✓ SonarQube CLI $(sonar --version 2>/dev/null | head -1 || echo $SONARQUBE_CLI_VERSION)"
@@ -260,7 +270,7 @@ fi
 # --- Hurl (HTTP request runner) ---
 log_info "  Installing Hurl..."
 HURL_VERSION="8.0.1"
-if run_with_timeout "$COMMAND_TIMEOUT" "Hurl download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "Hurl download" bash -o pipefail -c \
     "curl -fsSL https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl-${HURL_VERSION}-${ARCH_HURL}-unknown-linux-gnu.tar.gz | tar xz -C /tmp"; then
     cp /tmp/hurl-${HURL_VERSION}-${ARCH_HURL}-unknown-linux-gnu/bin/hurl /usr/local/bin/hurl
     cp /tmp/hurl-${HURL_VERSION}-${ARCH_HURL}-unknown-linux-gnu/bin/hurlfmt /usr/local/bin/hurlfmt
@@ -274,7 +284,7 @@ fi
 # --- k6 (load testing) ---
 log_info "  Installing k6..."
 K6_VERSION="v2.1.0"
-if run_with_timeout "$COMMAND_TIMEOUT" "k6 download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "k6 download" bash -o pipefail -c \
     "curl -fsSL https://github.com/grafana/k6/releases/download/${K6_VERSION}/k6-${K6_VERSION}-linux-${ARCH_ALT}.tar.gz | tar xz -C /tmp"; then
     cp /tmp/k6-${K6_VERSION}-linux-${ARCH_ALT}/k6 /usr/local/bin/k6
     chmod +x /usr/local/bin/k6
@@ -292,7 +302,7 @@ case "$ARCH" in
     aarch64|arm64) HADOLINT_ARCH="arm64" ;;
     *)             HADOLINT_ARCH="$ARCH" ;;
 esac
-if run_with_timeout "$COMMAND_TIMEOUT" "Hadolint download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "Hadolint download" bash -c \
     "curl -fsSL -o /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-Linux-${HADOLINT_ARCH}"; then
     chmod +x /usr/local/bin/hadolint
     log_info "  ✓ Hadolint $(hadolint --version 2>/dev/null || echo $HADOLINT_VERSION)"
@@ -303,7 +313,7 @@ fi
 # --- actionlint (GitHub Actions linter) ---
 log_info "  Installing actionlint..."
 ACTIONLINT_VERSION="1.7.12"
-if run_with_timeout "$COMMAND_TIMEOUT" "actionlint download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "actionlint download" bash -o pipefail -c \
     "curl -fsSL https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${ARCH_ALT}.tar.gz | tar xz -C /tmp actionlint"; then
     mv /tmp/actionlint /usr/local/bin/actionlint
     chmod +x /usr/local/bin/actionlint
@@ -315,7 +325,7 @@ fi
 # --- yq (YAML processor) ---
 log_info "  Installing yq..."
 YQ_VERSION="v4.53.3"
-if run_with_timeout "$COMMAND_TIMEOUT" "yq download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "yq download" bash -c \
     "curl -fsSL -o /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${ARCH_ALT}"; then
     chmod +x /usr/local/bin/yq
     log_info "  ✓ yq $(yq --version 2>/dev/null || echo $YQ_VERSION)"
@@ -326,7 +336,7 @@ fi
 # --- mkcert (local HTTPS certs) ---
 log_info "  Installing mkcert..."
 MKCERT_VERSION="v1.4.4"
-if run_with_timeout "$COMMAND_TIMEOUT" "mkcert download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "mkcert download" bash -c \
     "curl -fsSL -o /usr/local/bin/mkcert https://github.com/FiloSottile/mkcert/releases/download/${MKCERT_VERSION}/mkcert-${MKCERT_VERSION}-linux-${ARCH_ALT}"; then
     chmod +x /usr/local/bin/mkcert
     log_info "  ✓ mkcert $(mkcert --version 2>/dev/null || echo $MKCERT_VERSION)"
@@ -338,7 +348,7 @@ fi
 log_info "  Installing websocat..."
 WEBSOCAT_VERSION="v1.14.1"
 WEBSOCAT_ARCH="$ARCH"
-if run_with_timeout "$COMMAND_TIMEOUT" "websocat download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "websocat download" bash -c \
     "curl -fsSL -o /usr/local/bin/websocat https://github.com/vi/websocat/releases/download/${WEBSOCAT_VERSION}/websocat.${WEBSOCAT_ARCH}-unknown-linux-musl"; then
     chmod +x /usr/local/bin/websocat
     log_info "  ✓ websocat $(websocat --version 2>/dev/null || echo $WEBSOCAT_VERSION)"
@@ -354,7 +364,7 @@ case "$ARCH" in
     aarch64|arm64) PACT_ARCH="arm64" ;;
     *)             PACT_ARCH="$ARCH_HURL" ;;
 esac
-if run_with_timeout "$COMMAND_TIMEOUT" "Pact CLI download" bash -c \
+if run_download "$COMMAND_TIMEOUT" "Pact CLI download" bash -o pipefail -c \
     "curl -fsSL https://github.com/pact-foundation/pact-standalone/releases/download/v${PACT_VERSION}/pact-${PACT_VERSION}-linux-${PACT_ARCH}.tar.gz | tar xz -C /opt"; then
     # Pact extracts to /opt/pact — symlink binaries
     for bin in /opt/pact/bin/*; do

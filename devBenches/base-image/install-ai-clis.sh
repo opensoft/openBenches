@@ -175,8 +175,12 @@ else
 fi
 
 log_info "Installing OpenSpec..."
-if ! run_with_timeout "$NPM_INSTALL_TIMEOUT" "OpenSpec npm install" npm install -g @fission-ai/openspec@latest; then
-    log_error "OpenSpec installation failed (continuing)"
+# Keep the optional per-user installer aligned with the developer image.
+if ! run_with_timeout "$NPM_INSTALL_TIMEOUT" "OpenSpec npm install" npm install -g @fission-ai/openspec@2.5.0 ||
+   ! installed_openspec="$(OPENSPEC_TELEMETRY=0 openspec --version)" ||
+   [[ "$installed_openspec" != "2.5.0" ]]; then
+    log_error "OpenSpec 2.5.0 installation or version check failed"
+    exit 1
 fi
 
 log_info "Installing Claude Code CLI (native installer)..."

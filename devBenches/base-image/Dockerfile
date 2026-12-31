@@ -58,7 +58,11 @@ RUN pip install --break-system-packages \
     ipython \
     git-filter-repo==2.47.0
 
-# Install Node.js development tools and cross-repo workflow CLIs.
+# Limit parallel transfers and retry interrupted registry downloads during
+# the developer build. Keep the bench user's npm and uv defaults intact.
+ARG npm_config_maxsockets=4
+ARG npm_config_fetch_retries=5
+ARG npm_config_fetch_retry_factor=2
 RUN npm install -g \
     husky \
     @commitlint/cli \
@@ -87,18 +91,20 @@ RUN npm uninstall -g @fission-ai/openspec || true \
     && rm -f /root/.local/bin/specify /usr/local/bin/specify \
     && rm -rf /root/.local/share/uv/tools/specify-cli /opt/uv/tools/specify-cli
 
+ARG UV_CONCURRENT_DOWNLOADS=2
+ARG UV_HTTP_RETRIES=10
+ARG UV_HTTP_TIMEOUT=120
 # Install spec-driven CLIs only in developer benches, not every bench family.
-# Clone explicitly so slow GitHub transfers are bounded and visible.
+# Keep installs and version checks together. A partial image must fail the build.
 RUN mkdir -p /opt/uv/tools /root/.local/share/uv \
-    && timeout 1800s git -c http.version=HTTP/1.1 clone --depth 1 --filter=blob:none https://github.com/github/spec-kit.git /tmp/spec-kit \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv/tools \
-       uv tool install specify-cli --from /tmp/spec-kit --python-preference system \
+       uv tool install --python-preference system "specify-cli==1.5.1" \
     && ln -sfn /opt/uv/tools /root/.local/share/uv/tools \
-    && rm -rf /tmp/spec-kit \
-    || echo "spec-kit installation skipped (non-fatal)"
-
-RUN npm install -g @fission-ai/openspec@latest \
-    || echo "OpenSpec installation skipped (non-fatal)"
+    && npm install -g @fission-ai/openspec@2.5.0 \
+    && spec_version="$(specify --version)" && echo "$spec_version" \
+    && test "$spec_version" = "specify 1.5.1" \
+    && open_version="$(OPENSPEC_TELEMETRY=0 openspec --version)" && echo "$open_version" \
+    && test "$open_version" = "2.5.0"
 
 # Shared OpenSpec/Speckit project bootstrapper. Keep it with the spec-driven
 # CLIs so every developer bench can initialize the same agent context files.
@@ -324,23 +330,69 @@ RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
     && chmod -R a+rX /opt/uv-tools \
     && omnigent --version
 
-# Install Grok CLI with xAI's native installer if the inherited base image does
-# not already provide it. Install into /opt so the later non-root user can run it
-# from zsh without relying on root's ~/.grok/bin.
-RUN if ! command -v grok >/dev/null 2>&1; then \
-        mkdir -p /opt/grok/bin \
-        && bash -o pipefail -c 'curl -fsSL https://x.ai/cli/install.sh | GROK_BIN_DIR=/opt/grok/bin bash' \
-        && mkdir -p /opt/grok/completions \
-        && if [ -d /root/.grok/completions ]; then cp -a /root/.grok/completions/. /opt/grok/completions/; fi \
-        && chmod -R a+rX /opt/grok \
-        && ln -sf /opt/grok/bin/grok /usr/local/bin/grok \
-        && if [ -x /opt/grok/bin/agent ]; then ln -sf /opt/grok/bin/agent /usr/local/bin/agent; fi; \
+# A legacy parent can expose a launcher that only root can follow. Reuse its
+# binary without downloading a new version or changing permissions on /root.
+RUN <<'GROK'
+set -eu
+mkdir -p /opt/grok/bin
+cd /opt/grok/bin
+if ! command -v grok >/dev/null 2>&1; then
+    stage="$(mktemp -d)"
+    mkdir -p "$stage/bin"
+    HOME="$stage" GROK_BIN_DIR="$stage/bin" PATH="$stage/bin:$PATH" \
+        timeout 300s bash -o pipefail -c 'curl -fsSL https://x.ai/cli/install.sh | bash'
+    install -m 0755 -T "$stage/bin/grok" grok
+    ln -sfn /opt/grok/bin/grok /usr/local/bin/grok
+    for name in agent gork; do
+        [ "$stage/bin/$name" -ef "$stage/bin/grok" ] || continue
+        command -v "$name" >/dev/null 2>&1 && continue
+        local_bin="/usr/local/bin/$name"
+        shared_bin="/opt/grok/bin/$name"
+        if [ ! -e "$local_bin" ] && [ ! -L "$local_bin" ] && [ ! -e "$shared_bin" ] && [ ! -L "$shared_bin" ]; then
+            ln -sT grok "$shared_bin"
+            ln -sT "$shared_bin" "$local_bin"
+        fi
+    done
+    if [ -d "$stage/.grok/completions" ]; then
+        mkdir -p /opt/grok/completions
+        cp -a "$stage/.grok/completions/." /opt/grok/completions/
+        chmod -R a+rX /opt/grok/completions
     fi
+    rm -rf -- "$stage"
+elif [ -L grok ]; then
+    case "$(readlink -f grok)" in
+        /root/.grok/downloads/grok-linux-*)
+            # Remove only aliases belonging to the old Grok binary. A different
+            # provider later on PATH must remain reachable by the bench user.
+            for name in agent gork; do
+                [ -L "$name" ] && [ "$name" -ef grok ] || continue
+                local_bin="/usr/local/bin/$name"
+                if [ -L "$local_bin" ] && [ "$local_bin" -ef grok ]; then
+                    unlink "$local_bin"
+                fi
+                unlink "$name"
+                if ! command -v "$name" >/dev/null 2>&1 && [ ! -e "$local_bin" ] && [ ! -L "$local_bin" ]; then
+                    ln -sT grok "$name"
+                    ln -sT "/opt/grok/bin/$name" "$local_bin"
+                fi
+            done
+            published="$(mktemp ./grok.XXXXXXXX)"
+            install -m 0755 -T grok "$published"
+            mv -Tf "$published" grok
+            ;;
+    esac
+fi
+GROK
+# Root can follow a private launcher even when the bench account cannot.
+USER 1000:1000
+RUN HOME=/tmp grok --version
+USER root
 
 # System-wide Corepack cache
 ENV COREPACK_HOME=/opt/corepack
+COPY retry-download.sh install-testing-tools.sh /tmp/
 RUN mkdir -p /opt/corepack && \
-    corepack prepare "yarn@${YARN_VERSION}" --activate
+    timeout --kill-after=10s 300 bash /tmp/retry-download.sh corepack prepare "yarn@${YARN_VERSION}" --activate
 
 # ========================================
 # GENERIC TESTING TOOLS
@@ -349,11 +401,10 @@ RUN mkdir -p /opt/corepack && \
 # Install tech-stack-independent testing tools (MCP servers, API testing,
 # load testing, security scanning, accessibility, code quality, utilities)
 # and preload Chromium into the shared Playwright cache for all dev benches.
-COPY install-testing-tools.sh /tmp/
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.npm \
-    bash /tmp/install-testing-tools.sh && rm -f /tmp/install-testing-tools.sh
+    bash /tmp/install-testing-tools.sh && rm -f /tmp/install-testing-tools.sh /tmp/retry-download.sh
 
 # Container-safe SonarQube/SonarCloud environment. These helpers make auth
 # usable without libsecret.

@@ -148,6 +148,28 @@ Layer 0: workbench-base:latest          — Ubuntu 24.04 + git, zsh, curl, share
 
 **Layer 3 (`:<username>`)**: A thin user-personalization layer built on any Layer 2 image. Creates your user (matching host UID/GID) and copies shell configs from `/etc/skel`. Tagged as `<bench>:<username>` (e.g., `java-bench:brett`).
 
+### Grok in shared images
+
+The shared base installs the Grok executable in `/opt/grok/bin`. If an older parent links Grok to a private download under `/root`, the developer build republishes that binary without fetching a replacement. Both builds run `grok --version` as UID 1000. The installer preserves existing commands that use Grok’s optional alias names.
+
+Run `bash devcontainer.test/test-grok-install.sh` to exercise the installer, the fallback and the older image layout in an isolated Docker build.
+
+### Developer build downloads
+
+Corepack and the testing-tools installer retry interrupted downloads up to three times with delays of 2, 4 and 8 seconds. One timeout covers the command and its retries. For testing tools, `COMMAND_TIMEOUT` defaults to 300 seconds. Artillery and Snyk use `LARGE_NPM_TIMEOUT`, then an explicit `COMMAND_TIMEOUT`, then 1,200 seconds. The Chromium install keeps its 900-second limit.
+
+### Developer specification tools
+
+The developer base installs OpenSpec 2.5.0 from npm and Spec Kit 1.5.1 from PyPI. The image build checks both commands and fails if either returns an unexpected version. Keep the optional developer installer in `devBenches/base-image/install-ai-clis.sh` aligned with the image. Update the package pins, command checks and `devBenches/devcontainer.test/test-spec-toolchain.sh` together.
+
+Run the smoke test as the bench user from the repository root in a rebuilt developer bench.
+
+```bash
+bash devBenches/devcontainer.test/test-spec-toolchain.sh
+```
+
+The factory's governed OpenSpec validator uses its own package and lockfile. Qualify changes to that contract separately. Existing projects retain their own templates and extensions.
+
 ### Image Naming
 
 | Tag | Purpose | Example |
@@ -196,7 +218,7 @@ setup.sh
   ├── Selected bench dependencies: shared commands → Layer 0 → family Layer 1
   ├── Install/update selected components
   ├── Optional Shell setup / Org workspace
-  ├── Optional workBenches account: organization Keycloak browser approval
+  ├── Optional openBenches account: sign in with your organization in a browser
   ├── Optional AI accounts: profiles, direct login or confirmed vault recovery
   └── Summary + authentication pending where applicable + log path
 ```

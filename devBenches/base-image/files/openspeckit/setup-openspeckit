@@ -3183,13 +3183,14 @@ Claude sessions running this protocol pair it with the model-roles protocol
 (canonical memory: `speckit-model-roles` + `usage-balance-95-protocol` in the
 xFactory project memory; mirrored per-project as sessions adopt it):
 
-- **The main session — Fable, or Opus 5.5 at max effort** — thinks and
-  orchestrates only; it does not write code directly. Opus 5.5 qualifies only
-  at max: in a tool shell, `echo $CLAUDE_EFFORT` must print `max` (Claude Code
-  injects the live session effort there; `claude-profile` defaults every
-  profile to `xhigh`). On any other main-loop model or effort, stop and tell
-  Brett before orchestrating; a session cannot switch itself (`/model`, or a
-  relaunch with `--effort max`). Amended 2026-09-30 on Brett Heap's word:
+- **The main session — Fable, or Opus 5.5 or later at xhigh effort** — thinks
+  and orchestrates only; it does not write code directly. Opus qualifies at
+  xhigh, and max is not needed: in a tool shell, `echo $CLAUDE_EFFORT` must
+  print `xhigh` or `max` (Claude Code injects the live session effort there;
+  `claude-profile` defaults every profile to `xhigh`). On any other main-loop
+  model or effort, stop and tell Brett before orchestrating; a session cannot
+  switch itself (`/model`, or a relaunch with `--effort xhigh`). Lowered from
+  max to xhigh 2026-12-29. Amended 2026-09-30 on Brett Heap's word:
   "update the rule so that the lane can run on fable or opus 5.5 if the opus 5.5 is set to max".
 - **Opus** manages, reviews, and writes the DIFFICULT tasks through the
   Speckit flow (plan authoring, hard implementation slices, review passes).
@@ -3217,11 +3218,11 @@ Every task carries one tier tag, and each tier has one agent definition:
 
 | tag | agent definition | model | effort |
 |---|---|---|---|
-| `[H]` | `haiku-high` | `claude-haiku-5-5` | `high` |
+| `[H]` | `haiku-xhigh` | `claude-haiku-5-5` | `xhigh` |
 | `[S]` | `sonnet-xhigh` | `claude-sonnet-5-5` | `xhigh` |
 | `[O]` | `opus-xhigh` | `claude-opus-5-5` | `xhigh` |
 
-`[H]` runs on `haiku-high`, `[S]` on `sonnet-xhigh`, `[O]` on `opus-xhigh`.
+`[H]` runs on `haiku-xhigh`, `[S]` on `sonnet-xhigh`, `[O]` on `opus-xhigh`.
 
 #### The rubric
 
@@ -3283,7 +3284,7 @@ Governed in every repository, declared or not: `openspec/` text, CI workflow def
   definition's pinned model. A task starts at its own tier.
   The orchestrator may raise a task's tier at dispatch, never lower it.
 - **Batch the `[H]` tasks.** The ready `[H]` tasks of one phase go to one
-  `haiku-high` agent, which runs them in order, commits each passing task on
+  `haiku-xhigh` agent, which runs them in order, commits each passing task on
   its own and reports a table. Only the failed tasks escalate.
 - **Check every task.** The orchestrator checks the task's scope (its
   commit touches only its `files:`) and runs its verify command.
@@ -3404,7 +3405,7 @@ or engineering work. Then exactly one of three outcomes:
    with the reason.
 2. **The goal is legitimate and the material trips the classifier.** Find
    the trigger by bisection, with a probe writer that changes nothing and
-   runs on a classifier model: `sonnet-xhigh`, never `haiku-high`, because
+   runs on a classifier model: `sonnet-xhigh`, never `haiku-xhigh`, because
    Haiku 5.5 is not among the models the documentation lists with safety
    classifiers, so a probe there proves nothing. Send the bare brief first,
    then add the task's files one at a time. A flag on the bare brief points

@@ -119,6 +119,20 @@
           ]
         },
         {
+          "id": "contributor-catalog",
+          "argv": [
+            "python3",
+            "devcontainer.test/test-contributor-catalog.py"
+          ]
+        },
+        {
+          "id": "export-contributor-catalog",
+          "argv": [
+            "python3",
+            "devcontainer.test/test-export-contributor-catalog.py"
+          ]
+        },
+        {
           "id": "ai-credential-keyvault",
           "argv": [
             "bash",

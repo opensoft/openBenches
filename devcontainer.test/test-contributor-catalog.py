@@ -46,6 +46,8 @@ CREDENTIALS = [
     '{"refresh' + '_token": "' + "Kl6" * 5 + '"}',
     '{"id' + '_token": "' + "Mn7" * 5 + '"}',
 ]
+# Values that also fit the profile-name rule: the credential scan knows the first but not the second.
+NAME_SHAPED = ["sk-" + "a" * 24, "fedcba9876543210" * 2]
 OPTIONAL_FILES = ["README.md", ".github/CODEOWNERS", ".github/workflows/catalog-check.yml"]
 WORKFLOW = (
     "name: Catalog check\n"
@@ -380,7 +382,8 @@ class FieldTests(CatalogTestCase):
             with self.subTest(value=value):
                 catalog = example()
                 catalog["mappings"][0]["secretName"] = value
-                self.assertEqual(self.check(catalog), ["mappings[0].secretName: must be ai-credential-claude-team-001"])
+                self.assertEqual(self.check(catalog), [
+                    "mappings[0].secretName: must be ai-credential-<provider>-<profile>"])
 
     def test_email_is_reported_where_it_appears(self) -> None:
         catalog = example()
@@ -423,10 +426,11 @@ class RuleTests(CatalogTestCase):
 
     def test_names_and_aliases_are_used_once_within_a_provider(self) -> None:
         for aliases, message in (
-            (["team1"], "profiles[2]: claude name or alias team1 is also used by profiles[0]"),
-            (["team-001"], "profiles[2]: claude name or alias team-001 is also used by profiles[0]"),
-            (["shared-001"], "profiles[2]: claude name or alias shared-001 is also used by profiles[2]"),
-            (["extra", "extra"], "profiles[2]: claude name or alias extra is also used by profiles[2]"),
+            (["team1"], "profiles[2].aliases[0]: this claude name or alias is also used by profiles[0].aliases[0]"),
+            (["team-001"], "profiles[2].aliases[0]: this claude name or alias is also used by profiles[0].name"),
+            (["shared-001"], "profiles[2].aliases[0]: this claude name or alias is also used by profiles[2].name"),
+            (["extra", "extra"],
+             "profiles[2].aliases[1]: this claude name or alias is also used by profiles[2].aliases[0]"),
         ):
             with self.subTest(aliases=aliases):
                 catalog = example()
@@ -438,8 +442,8 @@ class RuleTests(CatalogTestCase):
 
     def test_no_two_profiles_use_the_same_folder_within_a_provider(self) -> None:
         for index, path, message in (
-            (2, "example/team/team-001", "profiles[2]: claude folder example/team/team-001 is also used by profiles[0]"),
-            (0, "shared-001", "profiles[2]: claude folder shared-001 is also used by profiles[0]"),
+            (2, "example/team/team-001", "profiles[2]: this claude folder is also used by profiles[0]"),
+            (0, "shared-001", "profiles[2]: this claude folder is also used by profiles[0]"),
         ):
             with self.subTest(path=path):
                 catalog = example()
@@ -454,13 +458,13 @@ class RuleTests(CatalogTestCase):
         catalog["mappings"].append({"provider": "codex", "profile": "shared-001",
                                     "secretName": "ai-credential-codex-shared-001", "enabled": False})
         self.assertEqual(self.check(catalog), [
-            "mappings[3].profile: there is no codex profile named shared-001 in this catalog"])
+            "mappings[3].profile: there is no codex profile with this name in this catalog"])
 
     def test_a_profile_has_at_most_one_enabled_mapping(self) -> None:
         catalog = example()
         catalog["mappings"].append(dict(catalog["mappings"][0]))
         self.assertEqual(self.check(catalog), [
-            "mappings[3]: claude profile team-001 already has an enabled mapping at mappings[0]"])
+            "mappings[3]: this claude profile already has an enabled mapping at mappings[0]"])
         catalog["mappings"][3]["enabled"] = False
         MODULE.check_catalog({"catalog.json": encode(catalog)})
 
@@ -478,7 +482,7 @@ class RuleTests(CatalogTestCase):
                 catalog = example()
                 catalog["grants"][0]["profiles"]["claude"][1] = name
                 self.assertEqual(self.check(catalog), [
-                    f"grants[0].profiles.claude[1]: there is no claude profile named {name} in this catalog"])
+                    "grants[0].profiles.claude[1]: there is no claude profile with this name in this catalog"])
 
     def test_an_active_grant_names_active_profiles(self) -> None:
         for status in ("planned", "disabled", "retired"):
@@ -486,14 +490,14 @@ class RuleTests(CatalogTestCase):
                 catalog = example()
                 catalog["profiles"][1]["status"] = status
                 self.assertEqual(self.check(catalog), [
-                    f"grants[1].profiles.codex[0]: profile team-001 is {status}, not active"])
+                    f"grants[1].profiles.codex[0]: this profile is {status}, not active"])
 
     def test_an_active_grant_names_profiles_with_an_enabled_mapping(self) -> None:
         catalog = example()
         catalog["mappings"][1]["enabled"] = False
-        self.assertEqual(self.check(catalog), ["grants[1].profiles.codex[0]: profile team-001 has no enabled mapping"])
+        self.assertEqual(self.check(catalog), ["grants[1].profiles.codex[0]: this profile has no enabled mapping"])
         del catalog["mappings"][1]
-        self.assertEqual(self.check(catalog), ["grants[1].profiles.codex[0]: profile team-001 has no enabled mapping"])
+        self.assertEqual(self.check(catalog), ["grants[1].profiles.codex[0]: this profile has no enabled mapping"])
 
     def test_an_ended_grant_is_not_resolved(self) -> None:
         catalog = example()
@@ -551,6 +555,45 @@ class RuleTests(CatalogTestCase):
                          "grants[2]: githubId is also used by grants[1]", "notes.txt: this file",
                          "README.md line 1: contains an email address"):
             self.assertFinds(fragment, problems)
+
+    def test_no_message_repeats_a_name_even_one_that_fits_the_name_rule(self) -> None:
+        def with_profile(value: str, status: str = "active", mappings: int = 0) -> dict:
+            """The example plus a claude profile named value, at grants[0].profiles.claude[2]."""
+            catalog = example()
+            catalog["profiles"].append({"provider": "claude", "name": value, "family": "team", "aliases": [],
+                                        "status": status, "credentialId": "example.claude.extra.credential",
+                                        "credentialType": "subscription"})
+            catalog["mappings"] += [{"provider": "claude", "profile": value, "enabled": True,
+                                     "secretName": f"ai-credential-claude-{value}"} for _ in range(mappings)]
+            catalog["grants"][0]["profiles"]["claude"].append(value)
+            return catalog
+
+        for value in NAME_SHAPED:
+            granted, mapped, misnamed, aliased, folder = (example() for _ in range(5))
+            granted["grants"][0]["profiles"]["claude"][1] = value
+            mapped["mappings"].append({"provider": "claude", "profile": value,
+                                       "secretName": f"ai-credential-claude-{value}", "enabled": False})
+            misnamed["mappings"].append({"provider": "claude", "profile": value,
+                                         "secretName": "ai-credential-claude-team-001", "enabled": False})
+            for index in (0, 2):
+                aliased["profiles"][index]["aliases"] = [value]
+                folder["profiles"][index]["profilePath"] = value
+            for catalog, message in (
+                (granted, "grants[0].profiles.claude[1]: there is no claude profile with this name in this catalog"),
+                (mapped, "mappings[3].profile: there is no claude profile with this name in this catalog"),
+                (misnamed, "mappings[3].secretName: must be ai-credential-<provider>-<profile>"),
+                (aliased, "profiles[2].aliases[0]: this claude name or alias is also used by profiles[0].aliases[0]"),
+                (folder, "profiles[2]: this claude folder is also used by profiles[0]"),
+                (with_profile(value), "grants[0].profiles.claude[2]: this profile has no enabled mapping"),
+                (with_profile(value, "retired", 1),
+                 "grants[0].profiles.claude[2]: this profile is retired, not active"),
+                (with_profile(value, mappings=2),
+                 "mappings[4]: this claude profile already has an enabled mapping at mappings[3]"),
+            ):
+                with self.subTest(value=value[:3], message=message):
+                    problems = self.check(catalog)
+                    self.assertIn(message, problems)
+                    self.assertEqual([problem for problem in problems if value in problem], [])
 
 
 class DirectoryTests(CatalogTestCase):

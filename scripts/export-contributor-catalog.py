@@ -250,7 +250,7 @@ def catalog_profile(provider: str, place: str, profile: dict[str, Any], problems
     return {field: result[field] for field in catalog_check.FIELDS["profiles"] if field in result}
 
 
-def catalog_mapping(provider: str, name: str, place: str, profile: dict[str, Any], entries: list,
+def catalog_mapping(provider: str, name: str, place: str, granted_at: str, profile: dict[str, Any], entries: list,
                     vault_name: str, problems: list[str]) -> tuple[str, dict[str, Any]]:
     """Return the one usable vault mapping of a profile and where it came from.
 
@@ -262,10 +262,10 @@ def catalog_mapping(provider: str, name: str, place: str, profile: dict[str, Any
     enabled = [(where, entry) for where, entry in entries if entry.get("provider") == runtime
                and entry.get("profile") == name and entry.get("enabled") is True]
     if not enabled:
-        problems.append(f"{VAULT}: no enabled mapping for {runtime} profile {name}")
+        problems.append(f"{granted_at}: this profile has no enabled mapping in {VAULT}")
         return VAULT, {}
     if len(enabled) > 1:
-        problems.append(f"{enabled[1][0]}: a second enabled mapping for {runtime} profile {name}; "
+        problems.append(f"{enabled[1][0]}: a second enabled mapping for the same {runtime} profile; "
                         f"the first is at {enabled[0][0]}")
     where, entry = enabled[0]
     credential_id = profile.get("credentialId")
@@ -274,14 +274,15 @@ def catalog_mapping(provider: str, name: str, place: str, profile: dict[str, Any
         (entry.get("registryProvider") == provider, f"registryProvider must be {provider}"),
         (isinstance(credential_id, str) and entry.get("credentialId") == credential_id,
          f"credentialId must equal the one at {place}"),
-        (entry.get("secretName") == secret, f"secretName must be {secret}"),
+        (entry.get("secretName") == secret, "secretName must be ai-credential-<provider>-<profile>"),
     ):
         if not agrees:
             problems.append(f"{where}: {message}")
     authentication = profile.get("authentication")
     if isinstance(authentication, dict) and \
             authentication.get("credentialRef") != f"azure-key-vault://{vault_name}/{secret}":
-        problems.append(f"{place} authentication.credentialRef: must be azure-key-vault://<vaultName>/{secret}")
+        problems.append(f"{place} authentication.credentialRef: must be "
+                        "azure-key-vault://<vaultName>/ai-credential-<provider>-<profile>")
     return where, {"provider": runtime, "profile": name, "secretName": secret, "enabled": True}
 
 
@@ -300,7 +301,8 @@ def export(registry: pathlib.Path, commit: str, approved_ref: str) -> tuple[dict
     entries = vault_entries(vault, problems)
     if problems:
         raise ExportError(problems)
-    # Only active grants add profiles. Names were checked, so they may be shown.
+    # Only active grants add profiles. A name may be a value pasted by mistake, so
+    # messages give a place, such as the first grant that names it, never the name.
     granted: dict[tuple[str, str], str] = {}
     for label, grant in grants:
         if grant["catalog"]["status"] == "active":
@@ -310,11 +312,12 @@ def export(registry: pathlib.Path, commit: str, approved_ref: str) -> tuple[dict
     profiles, mappings = [], []
     for (provider, name), granted_at in sorted(granted.items()):
         if (provider, name) not in found:
-            problems.append(f"{granted_at}: there is no {provider} profile named {name} in {SOURCE}")
+            problems.append(f"{granted_at}: there is no {provider} profile with this name in {SOURCE}")
             continue
         place, profile = found[(provider, name)]
         profiles.append((place, catalog_profile(provider, place, profile, problems)))
-        mappings.append(catalog_mapping(provider, name, place, profile, entries, vault["vaultName"], problems))
+        mappings.append(catalog_mapping(provider, name, place, granted_at, profile, entries, vault["vaultName"],
+                                        problems))
     if problems:
         raise ExportError(problems)
     records = [(label, {

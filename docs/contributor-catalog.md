@@ -180,7 +180,9 @@ python3 scripts/contributor_catalog.py CATALOG
 ```
 
 The command exits with `0` when the catalog is valid and `1` when it is not. It
-lists every problem it finds, without repeating a value that failed its check.
+lists every problem by its place, such as `grants[0].profiles.claude[1]`, and
+never repeats a profile name, ID or other value from the catalog. An unknown file
+or field is shown by name only when that name looks plain.
 
 In the catalog repository's review, run the check from openBenches at a full
 commit ID, not from a branch. A later change in openBenches then cannot alter a

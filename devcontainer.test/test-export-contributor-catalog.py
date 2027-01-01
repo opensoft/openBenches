@@ -34,6 +34,8 @@ CHECK = MODULE.catalog_check
 # Registry data that must never leave the registry carries this marker.
 MARKER = "QQMARKERQQ"
 EMAIL = f"{MARKER.lower()}@example.com"
+# Values that also fit the profile-name rule: the credential scan knows the first but not the second.
+NAME_SHAPED = ["sk-" + "a" * 24, "fedcba9876543210" * 2]
 VAULT_NAME = "kv-example-aiprof-p01"
 OLD = b'{"previous": "catalog"}\n'
 SOURCE, VAULT = "ai/source.json", "ai/vault/azure-key-vault.json"
@@ -524,7 +526,7 @@ class RegistryTests(ExportTestCase):
 
     def test_a_granted_profile_must_be_in_the_registry(self) -> None:
         self.assertStops(self.commit(changed(SOURCE, ["profiles", "claude", 0, "name"], "team-009")),
-                         "example-contributor-1.json profiles.claude[0]: there is no claude profile named team-001 "
+                         "example-contributor-1.json profiles.claude[0]: there is no claude profile with this name "
                          "in ai/source.json")
 
     def test_credential_type_comes_from_the_registry_login_type(self) -> None:
@@ -555,9 +557,12 @@ class RegistryTests(ExportTestCase):
         entries = ["entries"]
         self.assertAllStop([
             (changed(VAULT, entries + [0, "enabled"], False),
-             "ai/vault/azure-key-vault.json: no enabled mapping for claude profile team-001"),
-            (changed(VAULT, entries + [0, "enabled"], "true"), "no enabled mapping for claude profile team-001"),
-            (changed(VAULT, entries + [5], {}), "no enabled mapping for codex profile team-001"),
+             "ai/grants/users/example-contributor-1.json profiles.claude[0]: this profile has no enabled mapping "
+             "in ai/vault/azure-key-vault.json"),
+            (changed(VAULT, entries + [0, "enabled"], "true"),
+             "example-contributor-1.json profiles.claude[0]: this profile has no enabled mapping"),
+            (changed(VAULT, entries + [5], {}),
+             "example-contributor-2.json profiles.openai[0]: this profile has no enabled mapping"),
             (changed(VAULT, entries + [0, "lifecycle"], "retired"),
              "ai/vault/azure-key-vault.json entries[0]: lifecycle must be active"),
             (changed(VAULT, entries + [5, "registryProvider"], "claude"), "entries[5]: registryProvider must be openai"),
@@ -566,19 +571,56 @@ class RegistryTests(ExportTestCase):
             (changed(SOURCE, ["profiles", "openai", 1, "credentialId"], MARKER),
              "entries[6]: credentialId must equal the one at ai/source.json profiles.openai[1]"),
             (changed(VAULT, entries + [0, "secretName"], "ai-credential-claude-team-009"),
-             "entries[0]: secretName must be ai-credential-claude-team-001"),
+             "entries[0]: secretName must be ai-credential-<provider>-<profile>"),
             (changed(SOURCE, ["profiles", "claude", 0, "authentication", "credentialRef"],
                      "ai/secrets/claude/team-001.credentials.sops.yaml"),
              "ai/source.json profiles.claude[0] authentication.credentialRef: must be "
-             "azure-key-vault://<vaultName>/ai-credential-claude-team-001"),
+             "azure-key-vault://<vaultName>/ai-credential-<provider>-<profile>"),
             (changed(SOURCE, ["profiles", "claude", 0, "authentication", "credentialRef"],
                      "azure-key-vault://kv-other-aiprof-p01/ai-credential-claude-team-001"),
              "profiles.claude[0] authentication.credentialRef: must be"),
             (changed(VAULT, ["vaultName"], "kv-other-aiprof-p01"), "authentication.credentialRef: must be"),
             (changed(VAULT, entries + [1, "enabled"], True),
-             "ai/vault/azure-key-vault.json entries[1]: a second enabled mapping for claude profile team-001; "
+             "ai/vault/azure-key-vault.json entries[1]: a second enabled mapping for the same claude profile; "
              "the first is at ai/vault/azure-key-vault.json entries[0]"),
         ])
+
+    def test_no_message_repeats_a_name_even_one_that_fits_the_name_rule(self) -> None:
+        def granted(value: str, source: bool = True, entries: int = 1) -> dict[str, object]:
+            """The registry plus a claude profile named value, its vault entries and its grant in G1."""
+            files = registry()
+            if source:
+                files[SOURCE]["profiles"]["claude"].append(profile("claude", value, "team", "subscription_oauth"))
+            files[VAULT]["entries"] += [entry("claude", value) for _ in range(entries)]
+            files[G1]["profiles"]["claude"].append(value)
+            return files
+
+        place = f"{G1} profiles.claude[2]"
+        for value in NAME_SHAPED:
+            misnamed, moved, aliased = granted(value), granted(value), registry()
+            misnamed[VAULT]["entries"][8]["secretName"] = "ai-credential-claude-team-009"
+            moved[SOURCE]["profiles"]["claude"][4]["authentication"]["credentialRef"] = \
+                f"azure-key-vault://kv-other-aiprof-p01/ai-credential-claude-{value}"
+            for index in (0, 1):
+                aliased[SOURCE]["profiles"]["claude"][index]["aliases"] = [value]
+            cases = [
+                (granted(value, source=False, entries=0),
+                 f"{place}: there is no claude profile with this name in {SOURCE}"),
+                (granted(value, entries=0), f"{place}: this profile has no enabled mapping in {VAULT}"),
+                (granted(value, entries=2),
+                 f"{VAULT} entries[9]: a second enabled mapping for the same claude profile; "
+                 f"the first is at {VAULT} entries[8]"),
+                (misnamed, f"{VAULT} entries[8]: secretName must be ai-credential-<provider>-<profile>"),
+                (moved, f"{SOURCE} profiles.claude[4] authentication.credentialRef: must be "
+                        "azure-key-vault://<vaultName>/ai-credential-<provider>-<profile>"),
+            ]
+            if value == NAME_SHAPED[0]:  # the grant check already refuses a name that looks like a credential
+                cases = [(files, f"{place}: must be a full profile name") for files, _ in cases]
+            cases.append((aliased, "profiles[1].aliases[0]: this claude name or alias is also used by "
+                                   f"profiles[0].aliases[0] (from {SOURCE} profiles.claude[0])"))
+            for files, fragment in cases:
+                with self.subTest(value=value[:3], fragment=fragment):
+                    self.assertNotIn(value, self.assertStops(self.commit(files), fragment))
 
 
 class CheckTests(ExportTestCase):
@@ -588,7 +630,7 @@ class CheckTests(ExportTestCase):
         named = {**registry(), f"ai/grants/users/{EMAIL}.json": grant(EMAIL, {"claude": ["team-002"]}, 1000009, "ended")}
         self.assertAllStop([
             (changed(SOURCE, ["profiles", "claude", 0, "status"], "disabled"),
-             "grants[1].profiles.claude[0]: profile team-001 is disabled, not active "
+             "grants[1].profiles.claude[0]: this profile is disabled, not active "
              "(from ai/grants/users/example-contributor-1.json)"),
             (changed(SOURCE, ["profiles", "claude", 0, "family"], MARKER),
              "profiles[1].family: must be lowercase letters, digits and hyphens (from ai/source.json profiles.claude[0])"),

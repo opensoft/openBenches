@@ -240,7 +240,7 @@ def _check_object(value: Any, section: str, place: str, problems: list[str]) -> 
     if section == "profiles" and "shareable" in value and value["credentialType"] == "subscription":
         problems.append(f"{place}.shareable: not allowed for a subscription")
     if section == "mappings" and value["secretName"] != f"ai-credential-{value['provider']}-{value['profile']}":
-        problems.append(f"{place}.secretName: must be ai-credential-{value['provider']}-{value['profile']}")
+        problems.append(f"{place}.secretName: must be ai-credential-<provider>-<profile>")
     return len(problems) == before
 
 
@@ -292,7 +292,10 @@ def _once(seen: dict[tuple, str], key: tuple, place: str, message: str, problems
 
 
 def _check_across(catalog: dict[str, Any], problems: list[str]) -> None:
-    """The rules across the catalog, applied to well-formed parts only."""
+    """The rules across the catalog, applied to well-formed parts only.
+
+    A name may be a value pasted by mistake, so the messages give its place, never the name.
+    """
     profiles, unsure_profiles = _section(catalog, "profiles", "name", problems)
     mappings, unsure_mappings = _section(catalog, "mappings", "profile", problems)
     grants, _ = _section(catalog, "grants", "", problems)
@@ -302,17 +305,19 @@ def _check_across(catalog: dict[str, Any], problems: list[str]) -> None:
         provider = profile["provider"]
         known.setdefault((provider, profile["name"]), (place, profile))
         _once(seen, ("credentialId", profile["credentialId"]), place, "credentialId is also used by", problems)
-        for name in [profile["name"], *profile["aliases"]]:
-            _once(seen, ("name", provider, name), place, f"{provider} name or alias {name} is also used by", problems)
+        names = [(f"{place}.name", profile["name"])]
+        names += [(f"{place}.aliases[{index}]", alias) for index, alias in enumerate(profile["aliases"])]
+        for where, name in names:
+            _once(seen, ("name", provider, name), where, f"this {provider} name or alias is also used by", problems)
         folder = profile.get("profilePath", profile["name"])
-        _once(seen, ("folder", provider, folder), place, f"{provider} folder {folder} is also used by", problems)
+        _once(seen, ("folder", provider, folder), place, f"this {provider} folder is also used by", problems)
 
     for place, mapping in mappings:
         key = (mapping["provider"], mapping["profile"])
         if key not in known and not (unsure_profiles is None or key in unsure_profiles):
-            problems.append(f"{place}.profile: there is no {key[0]} profile named {key[1]} in this catalog")
+            problems.append(f"{place}.profile: there is no {key[0]} profile with this name in this catalog")
         elif key in known and mapping["enabled"]:
-            message = f"{key[0]} profile {key[1]} already has an enabled mapping at"
+            message = f"this {key[0]} profile already has an enabled mapping at"
             _once(seen, ("enabled", *key), place, message, problems)
 
     holders: dict[tuple[str, str], list[str]] = {}
@@ -329,12 +334,12 @@ def _check_across(catalog: dict[str, Any], problems: list[str]) -> None:
             where, key = f"{place}.profiles.{provider}[{index}]", (provider, name)
             if key not in known:
                 if not (unsure_profiles is None or key in unsure_profiles):
-                    problems.append(f"{where}: there is no {provider} profile named {name} in this catalog")
+                    problems.append(f"{where}: there is no {provider} profile with this name in this catalog")
                 continue
             if known[key][1]["status"] != "active":
-                problems.append(f"{where}: profile {name} is {known[key][1]['status']}, not active")
+                problems.append(f"{where}: this profile is {known[key][1]['status']}, not active")
             if ("enabled", *key) not in seen and not (unsure_mappings is None or key in unsure_mappings):
-                problems.append(f"{where}: profile {name} has no enabled mapping")
+                problems.append(f"{where}: this profile has no enabled mapping")
             holders.setdefault(key, []).append(place)
 
     for key, places in holders.items():

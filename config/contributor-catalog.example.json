@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "kind": "workbenches-contributor-catalog",
+  "registryCommit": "1000000000000000000000000000000000000001",
+  "vault": {
+    "tenantId": "00000000-0000-0000-0000-000000000001",
+    "subscriptionId": "11111111-1111-1111-1111-111111111111",
+    "vaultName": "kv-example-aiprof-p01",
+    "company": "example"
+  },
+  "profiles": [
+    {
+      "provider": "claude",
+      "name": "team-001",
+      "family": "team",
+      "aliases": ["team1"],
+      "status": "active",
+      "credentialId": "example.claude.team-001.credential",
+      "credentialType": "subscription",
+      "profilePath": "example/team/team-001"
+    },
+    {
+      "provider": "codex",
+      "name": "team-001",
+      "family": "team",
+      "aliases": [],
+      "status": "active",
+      "credentialId": "example.codex.team-001.credential",
+      "credentialType": "subscription"
+    },
+    {
+      "provider": "claude",
+      "name": "shared-001",
+      "family": "shared",
+      "aliases": [],
+      "status": "active",
+      "credentialId": "example.claude.shared-001.credential",
+      "credentialType": "service-key",
+      "shareable": true
+    }
+  ],
+  "mappings": [
+    {
+      "provider": "claude",
+      "profile": "team-001",
+      "secretName": "ai-credential-claude-team-001",
+      "enabled": true
+    },
+    {
+      "provider": "codex",
+      "profile": "team-001",
+      "secretName": "ai-credential-codex-team-001",
+      "enabled": true
+    },
+    {
+      "provider": "claude",
+      "profile": "shared-001",
+      "secretName": "ai-credential-claude-shared-001",
+      "enabled": true
+    }
+  ],
+  "grants": [
+    {
+      "githubId": 1000001,
+      "login": "example-contributor-1",
+      "status": "active",
+      "profiles": {
+        "claude": ["team-001", "shared-001"]
+      }
+    },
+    {
+      "githubId": 1000002,
+      "login": "example-contributor-2",
+      "status": "active",
+      "profiles": {
+        "claude": ["shared-001"],
+        "codex": ["team-001"]
+      }
+    },
+    {
+      "githubId": 1000003,
+      "login": "example-former-contributor",
+      "status": "ended",
+      "profiles": {
+        "claude": ["team-001"]
+      }
+    }
+  ]
+}

@@ -103,6 +103,10 @@ Grants contain provider-specific profile-name patterns:
 Git authorization and a grant file do not provide secret access by themselves.
 The tenant's SOPS recipients or external vault policy remains authoritative.
 
+A tenant can also publish selected grants to contributors in a private
+[contributor catalog](contributor-catalog.md). Only grants with a `catalog`
+object are exported, and they must list full profile names instead of patterns.
+
 ## Composition
 
 Compose authorized tenant sources with one personal source:

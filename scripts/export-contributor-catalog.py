@@ -320,11 +320,12 @@ def export(registry: pathlib.Path, commit: str, approved_ref: str) -> tuple[dict
                                         problems))
     if problems:
         raise ExportError(problems)
+    # Both lists, even empty: an ended grant may list no profiles, and the check rejects an empty object.
     records = [(label, {
         "githubId": grant["catalog"]["githubId"],
         "login": grant["user"],
         "status": grant["catalog"]["status"],
-        "profiles": {PROVIDERS[p]: grant["profiles"][p] for p in PROVIDERS if grant["profiles"].get(p)},
+        "profiles": {PROVIDERS[p]: grant["profiles"].get(p, []) for p in PROVIDERS},
     }) for label, grant in grants]
     sections = {
         "profiles": sorted(profiles, key=lambda item: (item[1]["provider"], item[1]["name"])),

@@ -181,9 +181,9 @@ def expected(commit: str) -> dict:
         ],
         "grants": [
             {"githubId": 1000001, "login": "example-former-contributor", "status": "ended",
-             "profiles": {"claude": ["team-002"]}},
+             "profiles": {"claude": ["team-002"], "codex": []}},
             {"githubId": 1000002, "login": "example-contributor-1", "status": "active",
-             "profiles": {"claude": ["team-001", "shared-001"]}},
+             "profiles": {"claude": ["team-001", "shared-001"], "codex": []}},
             {"githubId": 1000003, "login": "example-contributor-2", "status": "active",
              "profiles": {"claude": ["shared-001"], "codex": ["team-001", "svc-001"]}},
         ],
@@ -501,6 +501,18 @@ class GrantTests(ExportTestCase):
         commit = self.commit(files)
         self.assertEqual(self.assertExports(commit), expected_bytes(commit))
 
+    def test_only_an_ended_grant_may_list_no_profiles_and_both_lists_are_always_written(self) -> None:
+        for shape in ({"claude": []}, {"claude": [], "openai": []}, {"gemini": []}, {}):
+            with self.subTest(shape=shape, status="ended"):
+                commit = self.commit(changed(ENDED, ["profiles"], shape))
+                wanted = expected(commit)
+                wanted["grants"][0]["profiles"] = {"claude": [], "codex": []}
+                self.assertEqual(json.loads(self.assertExports(commit)), wanted)
+            with self.subTest(shape=shape, status="active"):
+                self.assertStops(self.commit(changed(G1, ["profiles"], shape)),
+                                 "grants[1].profiles: an active grant must name at least one profile "
+                                 "(from ai/grants/users/example-contributor-1.json)")
+
 
 class RegistryTests(ExportTestCase):
     def test_source_and_vault_files_must_be_readable(self) -> None:
@@ -647,7 +659,8 @@ class CheckTests(ExportTestCase):
             (changed(G1, ["profiles", "claude"], ["team-001", "team-001"]),
              "grants[1].profiles.claude: names a profile twice (from ai/grants/users/example-contributor-1.json)"),
             (changed(G1, ["profiles", "claude"], []),
-             "grants[1].profiles: must name claude, codex or both (from ai/grants/users/example-contributor-1.json)"),
+             "grants[1].profiles: an active grant must name at least one profile "
+             "(from ai/grants/users/example-contributor-1.json)"),
             (named, "(from ai/grants/users/(name not shown))"),
             (changed(VAULT, ["tenantId"], MARKER), "vault.tenantId: must be a lowercase UUID"),
             (changed(VAULT, ["company"], DELETE), "vault: missing required field company"),

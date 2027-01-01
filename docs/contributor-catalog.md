@@ -95,7 +95,7 @@ appears twice in one object.
 | `githubId` | Yes | The contributor's numeric GitHub user ID |
 | `login` | Yes | The contributor's GitHub login, for display |
 | `status` | Yes | `active` or `ended` |
-| `profiles` | Yes | Object with `claude`, `codex` or both, each a list of full profile names |
+| `profiles` | Yes | Object with `claude`, `codex` or both, each a list of full profile names. An ended grant's lists may be empty. |
 
 ## Rules across the catalog
 
@@ -138,9 +138,9 @@ grant file only if the file has a `catalog` object:
 - To find the numeric ID, run `gh api users/LOGIN --jq .id`.
 - List full profile names. The export stops at a pattern such as `team-*`,
   because a pattern can also match profiles added later.
-- When someone leaves, set `status` to `ended` and export again. Ending a grant
-  does not remove any other access they have, or a login they already
-  downloaded.
+- When someone leaves, set `status` to `ended` and export again. Their profile
+  lists may be kept or emptied. Ending a grant does not remove any other access
+  they have, or a login they already downloaded.
 - Grants without a `catalog` object, such as an administrator's own, are left
   out.
 - To let several contributors use one service key, set `shareable` to `true` in

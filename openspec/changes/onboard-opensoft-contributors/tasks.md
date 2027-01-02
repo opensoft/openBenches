@@ -1,31 +1,40 @@
 ## 1. Governance and Handoff
 
 - [x] 1.1 Owner approves the release, the separate private catalog and one contributor per subscription credential. Approved 2026-12-25 for v1.6.2; moved to v1.6.3 on 2026-12-29.
-- [ ] 1.2 Owner names a non-administrator for the pilot. Needed before 2.3.
+- [x] 1.2 Owner chooses who runs the pilot: the owner, using a separate account without administrator access. Chosen 2027-01-01.
 - [x] 1.3 Owner chooses stored Key Vault logins first, with provider sign-in as the fallback. Approved 2026-12-30.
-- [ ] 1.4 After this change is approved, hand implementation to one Speckit feature without duplicating its executable task list here. The feature builds the catalog tools in 3.1 first.
-- [ ] 1.5 Start the setup route only after sections 2 and 3 are complete.
+- [x] 1.4 Owner chooses one Keycloak sign-in with the broker, and no Azure account for contributors. Chosen 2027-01-01.
+- [x] 1.5 Owner approves this revised change. Approved 2027-01-01.
+- [x] 1.6 Owner chooses the Keycloak realm (`opensoft`), where the broker runs and how contributors reach it (design decision 14), and who reviews its security (the owner). Chosen 2027-01-01.
+- [ ] 1.7 After 1.5, hand implementation to one Speckit feature without duplicating its executable task list here. The feature builds the catalog tools in 2.2 first.
 
-## 2. Access and Login Checks
+## 2. Groundwork
 
-These need no new code and can run at the same time as 3.1.
+These can run at the same time.
 
 - [ ] 2.1 Reconcile the tenant registry mapping and approve or exclude every unmatched entry.
-- [ ] 2.2 Administrator reviews and creates the vault-details role with only `Microsoft.KeyVault/vaults/read`, then assigns it to a contributors group on the vault.
-- [ ] 2.3 Administrator confirms the pilot's Microsoft account matches their GitHub ID, saves a fresh login for each granted profile, stops using it elsewhere, then assigns the pilot **Key Vault Secrets User** on their granted secrets only.
-- [ ] 2.4 With the pilot's account and a hand-made mapping file, confirm that the vault check passes, a granted secret restores, and listing secrets or reading another person's secret is denied. Keep the file out of every repository and delete it after the test.
-- [ ] 2.5 Confirm how the Claude and Codex tools report a login that the provider rejects.
+- [ ] 2.2 Define the catalog format, then build the export and the check and test them with synthetic data.
+- [ ] 2.3 Add the broker's individual mode, grants by recorded GitHub ID, catalog reading and the command that marks a version ready. Test them with synthetic logins, and confirm the shared modes still refuse renewable logins.
+- [ ] 2.4 Confirm how the Claude and Codex tools report a login that the provider rejects.
 
-## 3. First Catalog
+## 3. Sign-in and Broker Service
 
-- [ ] 3.1 Define the catalog format, then build the export and the check and test them with synthetic data.
-- [ ] 3.2 Create the private catalog repository, protect its approved branch, and require validation and approval by an administrator other than the author.
-- [ ] 3.3 After 2.1, add the pilot's registry grant, marked for the catalog, with their numeric GitHub ID and explicit profile names. Then export, check and publish the first catalog from a reviewed registry commit.
+- [ ] 3.1 After 1.6, configure GitHub and Entra sign-in, the setup client and a second factor for every method in a test environment. Confirm that an unlinked account with a matching email is refused.
+- [ ] 3.2 Confirm that one test user reaches the same grant through GitHub, Entra and a direct Keycloak sign-in.
+- [ ] 3.3 After the owner approves creating the Azure resources, deploy the broker with its own Azure identity and synthetic logins only. Confirm that another user's profile, publication and direct vault access are refused.
+- [ ] 3.4 Run an independent automated review of the broker, then complete the owner's security review and resolve the blocking findings.
 
-## 4. Acceptance
+## 4. Catalog and Setup Route
 
-- [ ] 4.1 Verify the route, preservation, cancellation, denial, conflict, missing-email, rejected-login, ended-grant and rerun scenarios with synthetic data.
-- [ ] 4.2 Verify the public diff contains no private identifiers or credentials.
-- [ ] 4.3 Complete an attended pilot on a clean workstation: the contributor's Claude or Codex profile opens and another person's secret is refused.
-- [ ] 4.4 Verify the administrator can add and fully remove the pilot by following the guide.
-- [ ] 4.5 Update #225 and #227 with the accepted evidence and remaining scope.
+- [ ] 4.1 Create the private catalog repository, protect its approved branch, and require validation and approval by an administrator. Set up a bot account that can open changes but not approve or merge them, and confirm that both are refused.
+- [ ] 4.2 Build the setup route after 3.3, and test it against the deployed broker with synthetic logins.
+- [ ] 4.3 After 2.1 and 3.4, confirm the pilot's accounts, link them, and add their registry grant with a numeric GitHub ID and explicit profile names. Then export, check and publish the first catalog.
+- [ ] 4.4 Save a fresh login for each of the pilot's profiles, stop using it elsewhere and mark it ready.
+
+## 5. Acceptance
+
+- [ ] 5.1 Verify the three sign-in methods, preservation, cancellation, denial, conflict, missing-email, rejected-login, ended-grant, broker-outage and rerun scenarios with synthetic data.
+- [ ] 5.2 Verify the public diff contains no private identifiers or credentials.
+- [ ] 5.3 Complete an attended pilot on a clean workstation, using the separate pilot account and no saved administrator sign-in: with one sign-in and no Azure account, the contributor's Claude or Codex profile opens and another person's profile is refused.
+- [ ] 5.4 Verify the administrator can add and fully remove the pilot by following the guide.
+- [ ] 5.5 Update #225 and #227 with the accepted evidence and remaining scope.

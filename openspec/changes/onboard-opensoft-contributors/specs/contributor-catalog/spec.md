@@ -12,7 +12,11 @@ The catalog MUST be stored in a private repository separate from the tenant regi
 - **THEN** validation rejects the change
 
 ### Requirement: Catalog changes are reviewed
-The catalog's approved branch MUST be protected. Every change MUST pass catalog validation and be approved by an administrator other than its author. Contributors MUST have read access only.
+The catalog's approved branch MUST be protected. Every change MUST be opened by a bot account, pass catalog validation and be approved by an administrator. The bot account MUST NOT be able to approve or merge a change, or to change the branch protection. Contributors MUST NOT need or receive access to the repository. Only administrators, the bot account and the broker MUST be able to read it, and the broker's access MUST be read-only.
+
+#### Scenario: The bot account tries to approve its own change
+- **WHEN** the bot account tries to approve or merge a catalog change
+- **THEN** the change does not reach the approved branch
 
 #### Scenario: A change points to another tenant or vault
 - **WHEN** a catalog change alters the tenant, subscription or vault
@@ -39,9 +43,9 @@ The catalog MUST declare a supported schema version and the tenant registry comm
 - **WHEN** an active grant names a profile without an enabled mapping
 - **THEN** catalog validation fails
 
-#### Scenario: Workstation does not support the schema
-- **WHEN** setup reads an unsupported schema version
-- **THEN** it asks the user to update openBenches and changes no files
+#### Scenario: Broker does not support the schema
+- **WHEN** the broker is given a catalog with an unsupported schema version
+- **THEN** it refuses that catalog and keeps using the last accepted one
 
 ### Requirement: Catalog format is defined before publication
 The catalog format MUST be documented in openBenches, with a synthetic example, before the first catalog is published. It MUST name every allowed file and field and say which are required. Validation MUST reject any other file or field. Each profile MUST have a stable credential ID that contains no email address.
@@ -66,29 +70,33 @@ The catalog MUST be produced by an export tool from a reviewed tenant registry c
 - **THEN** the export leaves it out and continues with the marked grants
 
 ### Requirement: One catalog check is used everywhere
-The export, the catalog's review and setup MUST use the same catalog check from openBenches. The catalog's review MUST run it from a pinned commit. The export and the check MUST work without the setup route.
+The export, the catalog's review and the broker MUST use the same catalog check from openBenches. The catalog's review MUST run it from a pinned commit. The export and the check MUST work without the setup route or the broker.
 
 #### Scenario: First catalog is published before the route exists
 - **WHEN** the export and the check are ready but the setup route is not built
 - **THEN** an administrator can export, check and publish the first catalog
 
-#### Scenario: Setup reads an invalid catalog
-- **WHEN** the fetched catalog fails the check
-- **THEN** setup reports an invalid catalog, does not begin Azure sign-in and changes no files
+#### Scenario: Broker is given an invalid catalog
+- **WHEN** a catalog fails the check
+- **THEN** the broker refuses it, alerts an administrator and keeps using the last accepted one
 
-### Requirement: Setup reads one exact revision
-Setup MUST resolve the approved branch to a commit, read all catalog files from that commit and record the commit with the managed local metadata.
+### Requirement: The broker uses one exact revision
+The broker MUST use catalog files from one commit on the approved branch, and MUST record that commit with every release. An administrator MUST be able to end a grant at once, without waiting for a catalog change.
 
-#### Scenario: Catalog changes during setup
-- **WHEN** a newer catalog commit appears after files are fetched
-- **THEN** setup continues with files from the original commit only
+#### Scenario: Catalog changes during a request
+- **WHEN** a newer catalog commit is accepted while a request is being handled
+- **THEN** that request uses files from one commit only
+
+#### Scenario: Access must end immediately
+- **WHEN** an administrator disables a contributor at the broker or in Keycloak
+- **THEN** the broker releases nothing further to that contributor
 
 ### Requirement: Grants use an immutable identity
 Each grant MUST contain the contributor's numeric GitHub user ID, login, status and explicit profile names. Matching MUST use the numeric ID, and wildcards MUST be rejected.
 
 #### Scenario: A login is reused by another person
 - **WHEN** the login matches a grant but the numeric ID does not
-- **THEN** setup treats the user as having no grant
+- **THEN** the broker treats the user as having no grant
 
 ### Requirement: Subscription credentials are individual
 A subscription credential MUST NOT be granted to more than one active contributor. A service key MAY be shared only when its catalog record explicitly permits it.
@@ -109,37 +117,26 @@ A subscription login offered to a contributor MUST be used by that contributor o
 - **THEN** the handover is incomplete and a fresh login is required
 
 ### Requirement: Contributor accounts are matched before access is given
-Before granting access, an administrator MUST confirm that the contributor has an active Microsoft account in the catalog's tenant and that it belongs to the same person as the grant's GitHub ID. This record MUST stay in the private tenant registry, not in the catalog.
+Before activating a grant, an administrator MUST confirm that the grant's GitHub ID and every other linked account belong to the same person. This record MUST stay in the private tenant registry, not in the catalog. A Microsoft account MUST NOT be required.
 
-#### Scenario: Microsoft account is missing
-- **WHEN** a contributor has a GitHub grant but no account in the tenant
-- **THEN** the administrator does not activate the grant
+#### Scenario: Contributor has no Microsoft account
+- **WHEN** an outside contributor has an approved GitHub account only
+- **THEN** the administrator can activate the grant
 
-### Requirement: Azure enforces secret access
-Each contributor MUST have read access only to secrets in their grant. A catalog grant MUST NOT be treated as authorization to read a secret.
+#### Scenario: Ownership is not confirmed
+- **WHEN** an administrator cannot confirm that two accounts belong to the same person
+- **THEN** the accounts are not linked
 
-#### Scenario: Contributor edits a local mapping
-- **WHEN** a contributor adds another person's secret to the local mapping
-- **THEN** Azure denies the read and no credential is installed
+### Requirement: Contributors have no vault access
+Contributors MUST NOT receive any Azure role on the vault or its secrets for this route. Only the broker's own identity and separately approved administrators MAY read stored logins.
 
-### Requirement: Vault details access is separate and minimal
-Contributors MUST receive vault-level access through a role whose only permission is reading the vault resource's details. The role MUST NOT allow listing or reading secrets, keys or certificates, or changing the vault. Setup MUST NOT create or assign roles.
-
-#### Scenario: Contributor has both permissions
-- **WHEN** a contributor has the vault-details role and read access to one granted secret
-- **THEN** the existing vault check passes and that secret can be restored
-
-#### Scenario: Contributor has only the vault-details role
-- **WHEN** a contributor without secret-level access tries to list or read a secret
-- **THEN** Azure denies the request
-
-#### Scenario: Vault-details role is missing
-- **WHEN** the vault check is denied before any secret is requested
-- **THEN** setup reports missing vault access, explains whom to ask and changes no credentials
+#### Scenario: Contributor tries the vault directly
+- **WHEN** a contributor tries to read a secret without the broker
+- **THEN** Azure denies the read
 
 ### Requirement: Access removal covers downloaded credentials
-Administrator guidance MUST require removal of the grant and Azure access, and revocation or replacement of any provider login the contributor downloaded.
+Administrator guidance MUST require removal of the grant and the account binding, an end to company sessions, and revocation or replacement of any provider login the contributor downloaded.
 
 #### Scenario: Contributor leaves
 - **WHEN** an administrator removes a contributor
-- **THEN** the removal is complete only after catalog access, contributors group membership, secret-level access and the provider login are all addressed
+- **THEN** the removal is complete only after the grant, the account binding, company sessions and the provider login are all addressed

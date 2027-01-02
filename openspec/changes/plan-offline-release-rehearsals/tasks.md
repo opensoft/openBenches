@@ -1,0 +1,1 @@
+- [x] Hand implementation and verification to specs/349-qa-rehearsal-plan/tasks.md (issue #349).
